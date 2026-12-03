@@ -34,6 +34,9 @@ export interface ConversationDetails {
   created_at: string;
   my_role: ConversationMemberInfo['role'];
   members: ConversationMemberInfo[];
+  deleted_at?: string | null; // a deleted group: readable, but no new messages or changes
+  deleted_by_name?: string | null;
+  can_restore?: boolean; // you're an admin and it's still within the restore window
 }
 
 export interface ServerSearchHit {
@@ -176,6 +179,24 @@ class ChatService {
         headers: getAuthHeader(),
       }
     );
+    return response.data;
+  }
+
+  /**
+   * Delete a group for everyone (admins). Answers 409 with code "unsettled" while money is
+   * still owed, unless confirmUnsettled is set.
+   */
+  async deleteGroup(conversationId: string, confirmUnsettled = false) {
+    const response = await axios.delete(`${API_URL}/conversations/${conversationId}`, {
+      params: confirmUnsettled ? { confirm_unsettled: true } : undefined,
+      headers: getAuthHeader(),
+    });
+    return response.data;
+  }
+
+  /** Bring back a deleted group (admins, for a while after it was deleted) */
+  async restoreGroup(conversationId: string) {
+    const response = await axios.post(`${API_URL}/conversations/${conversationId}/restore`, {}, { headers: getAuthHeader() });
     return response.data;
   }
 

@@ -249,7 +249,7 @@ async def ws_chat(ws: WebSocket):
                     await ws.send_json({"type": "error", "message": rate_limit.MESSAGES_PER_USER.message,
                                         "clientId": data.get("clientId"), "roomId": room_id})
                     continue
-                # A block stops direct messages both ways
+                # A block stops direct messages both ways; a deleted group takes no new messages
                 try:
                     async with async_session_maker() as db:
                         # Suspended while connected: nothing more gets sent

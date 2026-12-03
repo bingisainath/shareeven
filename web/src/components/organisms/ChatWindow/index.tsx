@@ -110,6 +110,7 @@ const ChatWindow: React.FC<ChatWindowProps> = ({
     const c = state.chat.conversations.find(x => x.id === conversationId);
     return c?.isBlocked ? c.otherUserId || null : null;
   });
+  const isDeletedGroup = useSelector((state: RootState) => !!state.chat.conversations.find(x => x.id === conversationId)?.deletedAt);
   const [unblocking, setUnblocking] = useState(false);
   const [reporting, setReporting] = useState<ReportTarget | null>(null);
   const unblock = async () => {
@@ -584,7 +585,7 @@ const ChatWindow: React.FC<ChatWindowProps> = ({
             title={isConnected ? 'Connected' : 'Disconnected'}
           />
 
-          {isGroup && (
+          {isGroup && !isDeletedGroup && (
             <button
               type="button"
               onClick={() => { setInfoAddMembers(true); setShowInfo(true); }}
@@ -737,7 +738,15 @@ const ChatWindow: React.FC<ChatWindowProps> = ({
       )}
 
       {/* Message Input (or why there isn't one) */}
-      {blockedUserId ? (
+      {isDeletedGroup ? (
+        <div className="border-t border-muted-200 bg-white px-4 py-4 mobile-nav-safe flex flex-wrap items-center justify-center gap-3 text-sm text-muted-600">
+          This group was deleted. You can still read its messages and settle up.
+          <button type="button" onClick={() => setShowInfo(true)}
+            className="px-3 py-1.5 rounded-lg font-semibold text-primary-700 bg-primary-50 hover:bg-primary-100">
+            Group info
+          </button>
+        </div>
+      ) : blockedUserId ? (
         <div className="border-t border-muted-200 bg-white px-4 py-4 mobile-nav-safe flex flex-wrap items-center justify-center gap-3 text-sm text-muted-600">
           You blocked {conversationName}. You can't message each other.
           <button type="button" onClick={unblock} disabled={unblocking}

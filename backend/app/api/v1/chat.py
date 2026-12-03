@@ -150,6 +150,7 @@ async def get_conversations(
                 "mutedUntil": muted_until_view(my_membership),
                 "isArchived": my_membership.archived_at is not None,
                 "isBlocked": bool(other_user and other_user.id in my_blocks),
+                "deletedAt": conv.deleted_at.isoformat() if conv.deleted_at else None,
                 "otherUserId": str(other_user.id) if other_user else None,
                 "isTyping": False,
             })

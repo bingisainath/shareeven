@@ -4,6 +4,7 @@
 import React from 'react';
 import { Avatar } from '../atoms';
 import Icon from '../atoms/Icon';
+import ReadTicks from '../atoms/ReadTicks';
 import { formatMessageTime } from '../../utils/dateFormat';
 import { blurUri, resolveMediaUrl } from '../../utils/media';
 import { useMediaSrc } from '../../crypto/media';
@@ -39,7 +40,7 @@ const AlbumGrid: React.FC<Props> = ({ messages, isSent, isGroup, onOpen, onMedia
             <div className="absolute bottom-1.5 right-1.5 flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-black/45 text-white text-[10px] pointer-events-none">
               {formatMessageTime(last.timestamp)}
               {isSent && last.status && (
-                <Icon name={last.status === 'sent' ? 'check' : 'checkDouble'} size={14} className={last.status === 'read' ? 'text-secondary-300' : 'text-white'} />
+                last.status === 'read' ? <ReadTicks /> : <Icon name={last.status === 'sent' ? 'check' : 'checkDouble'} size={14} className="text-white" />
               )}
             </div>
           </div>

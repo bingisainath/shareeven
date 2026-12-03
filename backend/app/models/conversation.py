@@ -34,6 +34,13 @@ class Conversation(Base):
     )
     
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    # A deleted group stays readable for its members (no new messages or changes);
+    # an admin can bring it back within RESTORE_GROUP_DAYS
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), 

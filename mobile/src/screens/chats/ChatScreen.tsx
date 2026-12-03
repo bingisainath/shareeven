@@ -142,9 +142,11 @@ const ChatScreen: React.FC<NativeStackScreenProps<AppStackParams, 'Chat'>> = ({ 
           <Pressable onPress={() => setSearching(true)} hitSlop={8} accessibilityLabel="Search in this chat">
             <Search size={22} color={colors.primary700} />
           </Pressable>
-          <Pressable onPress={() => navigation.navigate('AddExpense', { conversationId })} hitSlop={8} accessibilityLabel="Add expense">
-            <ReceiptText size={22} color={colors.primary700} />
-          </Pressable>
+          {!conversation?.deletedAt && (
+            <Pressable onPress={() => navigation.navigate('AddExpense', { conversationId })} hitSlop={8} accessibilityLabel="Add expense">
+              <ReceiptText size={22} color={colors.primary700} />
+            </Pressable>
+          )}
           <Pressable onPress={() => navigation.navigate('ChatInfo', { conversationId })} hitSlop={8} accessibilityLabel="Chat info">
             <Info size={22} color={colors.primary700} />
           </Pressable>
@@ -430,7 +432,15 @@ const ChatScreen: React.FC<NativeStackScreenProps<AppStackParams, 'Chat'>> = ({ 
           </View>
         )}
 
-        {conversation?.isBlocked && conversation.otherUserId ? (
+        {conversation?.deletedAt ? (
+          <View style={styles.blocked}>
+            <Trash2 size={18} color={colors.muted500} />
+            <Text style={styles.blockedText}>This group was deleted. You can still read its messages and settle up.</Text>
+            <Pressable onPress={() => navigation.navigate('ChatInfo', { conversationId })} hitSlop={8} accessibilityLabel="Group info">
+              <Text style={styles.blockedAction}>Info</Text>
+            </Pressable>
+          </View>
+        ) : conversation?.isBlocked && conversation.otherUserId ? (
           <View style={styles.blocked}>
             <Ban size={18} color={colors.muted500} />
             <Text style={styles.blockedText}>You blocked {conversation.name}. You can't message each other.</Text>

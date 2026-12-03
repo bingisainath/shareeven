@@ -2,7 +2,8 @@
 // Four or more photos sent together show as one 2x2 grid ("+3" on the last tile), like the web app.
 import React from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
-import { CheckCheck, Lock } from 'lucide-react-native';
+import { Check, CheckCheck, Lock } from 'lucide-react-native';
+import ReadTicks from './ReadTicks';
 import { useMediaSrc } from '../../crypto/media';
 import type { Message } from '../../api/chat';
 import { colors, radius, space } from '../../theme';
@@ -62,7 +63,7 @@ const AlbumGrid: React.FC<{ messages: Message[]; mine: boolean; showSender: bool
           ))}
           <View style={styles.meta} pointerEvents="none">
             <Text style={styles.time}>{clockTime(last.timestamp)}</Text>
-            {mine && <CheckCheck size={14} color={last.status === 'read' ? '#7dd3fc' : colors.white} />}
+            {mine && (last.status === 'read' ? <ReadTicks /> : last.status === 'sent' ? <Check size={14} color={colors.white} /> : <CheckCheck size={14} color={colors.white} />)}
           </View>
         </View>
       </View>

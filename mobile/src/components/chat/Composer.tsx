@@ -15,6 +15,7 @@ import { colors, radius, space } from '../../theme';
 import { formatDuration } from '../../utils/time';
 import { showAlert } from '../common/Dialog';
 import { MESSAGE_INPUT_ID, onPastedFiles, pastedAttachment } from '../../share/paste';
+import MediaViewer from './MediaViewer';
 import type { PastedFile } from '../../share/paste';
 
 const MAX = 10;
@@ -60,6 +61,7 @@ const Composer: React.FC<Props> = ({ text, onChangeText, editing, onSendText, on
   const [hd, setHd] = useState(false);
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [selected, setSelected] = useState(0);
+  const [previewing, setPreviewing] = useState<number | null>(null); // index among the photos and videos
   const recorder = useVoiceRecorder(({ uri, seconds }) => onSendVoice({
     file: { uri, type: 'audio/mp4', name: `voice-note-${Date.now()}.m4a` },
     kind: 'audio', caption: '', quality: 'original', duration: seconds,
@@ -147,7 +149,18 @@ const Composer: React.FC<Props> = ({ text, onChangeText, editing, onSendText, on
     }
   };
 
+  // Photos and videos open full screen before sending: tap the selected one (or long-press any)
+  const visual = drafts.filter((d) => d.kind === 'image' || d.kind === 'video');
+  const preview = (i: number) => {
+    const at = visual.indexOf(drafts[i]);
+    if (at >= 0) setPreviewing(at);
+  };
+
   const selectDraft = (i: number) => {
+    if (i === selected) {
+      preview(i);
+      return;
+    }
     setDrafts((d) => d.map((x, n) => (n === selected ? { ...x, caption: text } : x)));
     setSelected(i);
     onChangeText(drafts[i]?.caption || '');
@@ -198,8 +211,10 @@ const Composer: React.FC<Props> = ({ text, onChangeText, editing, onSendText, on
         <View style={styles.tray}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trayRow}>
             {drafts.map((d, i) => (
-              <Pressable key={d.id} onPress={() => selectDraft(i)} style={[styles.thumb, i === selected && styles.thumbOn]}
-                accessibilityLabel={`Attachment ${i + 1}: ${d.file.name}`}>
+              <Pressable key={d.id} onPress={() => selectDraft(i)} onLongPress={() => preview(i)}
+                style={[styles.thumb, i === selected && styles.thumbOn]}
+                accessibilityLabel={`Attachment ${i + 1}: ${d.file.name}`}
+                accessibilityHint={d.kind === 'image' || d.kind === 'video' ? (i === selected ? 'Opens a preview' : 'Selects it; tap again to preview') : undefined}>
                 {d.kind === 'image' ? (
                   <Image source={{ uri: d.file.uri }} style={styles.thumbImage} />
                 ) : (
@@ -215,8 +230,15 @@ const Composer: React.FC<Props> = ({ text, onChangeText, editing, onSendText, on
             ))}
           </ScrollView>
           <Text style={styles.trayInfo} numberOfLines={1}>
+            {current && (current.kind === 'image' || current.kind === 'video') ? 'Tap to preview · ' : ''}
             {current?.file.name}{current?.quality === 'original' ? ' · sent as a document' : current?.quality === 'hd' ? ' · HD' : ''}
           </Text>
+          <MediaViewer
+            items={visual.map((d) => ({ id: d.id, url: d.file.uri, type: d.kind as 'image' | 'video', filename: d.file.name, senderName: 'Preview' }))}
+            index={previewing}
+            onClose={() => setPreviewing(null)}
+            canSave={false}
+          />
         </View>
       )}
 

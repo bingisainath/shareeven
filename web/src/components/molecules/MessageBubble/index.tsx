@@ -2,6 +2,7 @@
 import React, { useRef, useState } from 'react';
 import { Avatar } from '../../atoms';
 import Icon from '../../atoms/Icon';
+import ReadTicks from '../../atoms/ReadTicks';
 import { Download, Flag, Forward, Loader2, Lock, Play, RotateCw, ShieldAlert, X } from 'lucide-react';
 import VoiceNotePlayer from '../VoiceNotePlayer';
 import { formatMessageTime } from '../../../utils/dateFormat';
@@ -157,7 +158,7 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
     sending: <Icon name="clock" size={14} className="text-white/70 animate-pulse" />,
     sent: <Icon name="check" size={14} className="text-white/70" />,
     delivered: <Icon name="checkDouble" size={14} className="text-white/70" />,
-    read: <Icon name="checkDouble" size={14} className="text-sky-300" />,
+    read: <ReadTicks />,
     failed: <Icon name="xCircle" size={14} className="text-accent-400" />
   };
 

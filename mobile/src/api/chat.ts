@@ -18,6 +18,7 @@ export interface Conversation {
   isArchived?: boolean; // archived by you
   otherUserId?: string | null; // direct chats: the other person
   isBlocked?: boolean; // direct chats: you blocked the other person
+  deletedAt?: string | null; // a deleted group: history stays readable, nothing new can be sent
 }
 
 /** Muted right now? */
@@ -108,6 +109,9 @@ export interface ConversationDetails {
   avatar_url?: string | null;
   my_role: MemberInfo['role'];
   members: MemberInfo[];
+  deleted_at?: string | null; // a deleted group: readable, but no new messages or changes
+  deleted_by_name?: string | null;
+  can_restore?: boolean; // you're an admin and it's still within the restore window
 }
 
 export interface UserSummary {
@@ -189,6 +193,11 @@ export const chatApi = {
   /** Group admins: rename, describe or change the photo ('' removes the description or photo) */
   updateGroup: (conversationId: string, body: { title?: string; description?: string; avatar_url?: string }) =>
     api.patch(`/conversations/${conversationId}`, body),
-  /** Leaving a group = removing yourself */
+  /** Group admins: delete the group for everyone. 409 with code "unsettled" while money is owed, unless confirmed */
+  deleteGroup: (conversationId: string, confirmUnsettled = false) =>
+    api.delete(`/conversations/${conversationId}`, { params: confirmUnsettled ? { confirm_unsettled: true } : undefined }),
+  /** Group admins: bring back a deleted group (for a while after deleting it) */
+  restoreGroup: (conversationId: string) => api.post(`/conversations/${conversationId}/restore`),
+  /** Leaving a group = removing yourself (for a deleted group: removing it from your chats) */
   leave: (conversationId: string, myId: string) => api.delete(`/conversations/${conversationId}/members/${myId}`),
 };

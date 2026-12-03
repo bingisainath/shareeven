@@ -12,10 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user
 from app.db.session import get_db
+from app.models.conversation import Conversation
 from app.models.message import Message, MessageType
 from app.models.message_reaction import MessageReaction
 from app.models.user import User
-from app.services import media_storage
+from app.services import media_storage, safety
 from app.services.message_service import MessageService
 from app.websocket.routes import publish_users
 from app.schemas.messages import (
@@ -43,6 +44,13 @@ async def _load_own_message(db: AsyncSession, message_id: UUID, user: User) -> M
     return message
 
 
+async def _require_open_chat(db: AsyncSession, message: Message) -> None:
+    """A deleted group is read-only: no edits or reactions (deleting your own messages still works)."""
+    conversation = await db.get(Conversation, message.conversation_id)
+    if conversation is not None and conversation.deleted_at is not None:
+        raise HTTPException(status_code=400, detail=safety.GROUP_DELETED)
+
+
 @router.patch("/{message_id}")
 async def edit_message(
     message_id: UUID,
@@ -52,6 +60,7 @@ async def edit_message(
 ):
     """Edit the text (or caption) of your own message"""
     message = await _load_own_message(db, message_id, current_user)
+    await _require_open_chat(db, message)
     if not payload.text and not message.media_url:
         raise HTTPException(status_code=400, detail="Message can't be empty")
 
@@ -132,6 +141,7 @@ async def react_to_message(
         raise HTTPException(status_code=404, detail="Message not found")
     if message.is_deleted or message.message_type == MessageType.SYSTEM:
         raise HTTPException(status_code=400, detail="Can't react to this message")
+    await _require_open_chat(db, message)
 
     existing = (await db.execute(
         select(MessageReaction).where(

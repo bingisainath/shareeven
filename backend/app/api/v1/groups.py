@@ -2,7 +2,10 @@
 
 """
 Conversation details and group management: rename, photo, description,
-add/remove members, roles and leaving.
+add/remove members, roles, leaving, and deleting/restoring a group.
+
+A deleted group works like WhatsApp/Signal: members keep its history, read-only, and can each
+remove it from their list (by leaving). An admin can restore it within RESTORE_GROUP_DAYS.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -18,8 +21,9 @@ from app.db.session import get_db
 from app.models.conversation import Conversation
 from app.models.conversation_member import ConversationMember, MemberRole
 from app.models.user import User
-from app.services import media_storage
+from app.services import expense_service, media_storage
 from app.services.message_service import MessageService
+from app.services.money import format_minor
 from app.websocket.routes import publish_users
 from app.services import safety
 from app.schemas.groups import (
@@ -41,6 +45,21 @@ def muted_until_view(me: ConversationMember) -> Optional[str]:
 
 MAX_PINNED_CONVERSATIONS = 3
 
+# How long after deleting a group an admin can still bring it back
+RESTORE_GROUP_DAYS = 30
+
+
+def deleted_view(conversation: Conversation) -> Optional[str]:
+    return conversation.deleted_at.isoformat() if conversation.deleted_at else None
+
+
+def can_restore(conversation: Conversation, member: ConversationMember) -> bool:
+    return (
+        conversation.deleted_at is not None
+        and member.role == MemberRole.ADMIN
+        and datetime.now(timezone.utc) - conversation.deleted_at < timedelta(days=RESTORE_GROUP_DAYS)
+    )
+
 
 async def _load(db: AsyncSession, conversation_id: UUID, user: User) -> tuple[Conversation, ConversationMember]:
     conversation = await db.get(Conversation, conversation_id)
@@ -60,6 +79,8 @@ def _require_group_admin(conversation: Conversation, member: ConversationMember)
         raise HTTPException(status_code=400, detail="Only groups can be changed")
     if member.role != MemberRole.ADMIN:
         raise HTTPException(status_code=403, detail="Only group admins can do this")
+    if conversation.deleted_at is not None:
+        raise HTTPException(status_code=400, detail=safety.GROUP_DELETED)
 
 
 async def _notify(db: AsyncSession, conversation_id: UUID, system_payloads: list[dict]) -> None:
@@ -122,6 +143,10 @@ async def get_conversation(
             "created_at": conversation.created_at.isoformat(),
             "my_role": me.role.value,
             "members": members,
+            "deleted_at": deleted_view(conversation),
+            "deleted_by_name": (await db.get(User, conversation.deleted_by)).username
+            if conversation.deleted_by else None,
+            "can_restore": can_restore(conversation, me),
         },
     }
 
@@ -373,6 +398,9 @@ async def remove_member(
         # Last person left: nothing left to keep
         await db.delete(conversation)
         await db.commit()
+    elif conversation.deleted_at is not None:
+        # Removing a deleted group from your list: nobody else is told
+        await db.commit()
     else:
         # Never leave a group without an admin
         if not any(m.role == MemberRole.ADMIN for m in remaining):
@@ -388,7 +416,7 @@ async def remove_member(
         "left": leaving,
     })
 
-    if remaining:
+    if remaining and conversation.deleted_at is None:
         text = (
             f"{target_user.username} left" if leaving
             else f"{current_user.username} removed {target_user.username}"
@@ -397,3 +425,70 @@ async def remove_member(
         await _notify(db, conversation_id, [system])
 
     return {"success": True, "message": "Left the group" if leaving else "Member removed", "data": None}
+
+
+@router.delete("/{conversation_id}")
+async def delete_group(
+    conversation_id: UUID,
+    confirm_unsettled: bool = False,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Delete the group for everyone (admins only). Members keep the history, read-only.
+    With money still owed it answers 409 and the reason, unless confirm_unsettled=true.
+    """
+    conversation, me = await _load(db, conversation_id, current_user)
+    _require_group_admin(conversation, me)
+
+    if not confirm_unsettled:
+        _, _, debts = await expense_service.debts(db, conversation_id)
+        if debts:
+            names = {
+                str(u.id): u.username for u in (await db.execute(
+                    select(User).where(User.id.in_({UUID(d.from_user) for d in debts} | {UUID(d.to_user) for d in debts}))
+                )).scalars().all()
+            }
+            owed = "; ".join(
+                f"{names.get(d.from_user, 'Someone')} owes {names.get(d.to_user, 'someone')} {format_minor(d.amount, d.currency)}"
+                for d in debts[:5]
+            ) + (f" and {len(debts) - 5} more" if len(debts) > 5 else "")
+            raise HTTPException(status_code=409, detail={
+                "message": f"Money in this group isn't settled yet: {owed}.", "code": "unsettled",
+            })
+
+    conversation.deleted_at = datetime.now(timezone.utc)
+    conversation.deleted_by = current_user.id
+    await db.commit()
+
+    system = await MessageService.post_system_message(
+        db, conversation_id, current_user, f"{current_user.username} deleted this group"
+    )
+    await _notify(db, conversation_id, [system])
+    return {"success": True, "message": "Group deleted", "data": {"deleted_at": deleted_view(conversation)}}
+
+
+@router.post("/{conversation_id}/restore")
+async def restore_group(
+    conversation_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Bring back a deleted group (admins, within RESTORE_GROUP_DAYS of deleting it)"""
+    conversation, me = await _load(db, conversation_id, current_user)
+    if conversation.deleted_at is None:
+        raise HTTPException(status_code=400, detail="This group isn't deleted")
+    if me.role != MemberRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Only group admins can do this")
+    if not can_restore(conversation, me):
+        raise HTTPException(status_code=400, detail=f"Groups can only be restored within {RESTORE_GROUP_DAYS} days")
+
+    conversation.deleted_at = None
+    conversation.deleted_by = None
+    await db.commit()
+
+    system = await MessageService.post_system_message(
+        db, conversation_id, current_user, f"{current_user.username} restored this group"
+    )
+    await _notify(db, conversation_id, [system])
+    return {"success": True, "message": "Group restored", "data": None}

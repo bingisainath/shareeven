@@ -2,7 +2,8 @@
 // Slide-over with group info (name, photo, description, members, admin actions, leave)
 // or contact info for a direct chat.
 
-import { Archive, ArchiveRestore, Ban, Flag } from 'lucide-react';
+import { AxiosError } from 'axios';
+import { Archive, ArchiveRestore, Ban, Flag, RotateCcw, Trash2 } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'react-toastify';
 import { Avatar, Loading } from '../../atoms';
@@ -157,7 +158,9 @@ const ConversationInfoPanel: React.FC<ConversationInfoPanelProps> = ({ conversat
   if (!isOpen) return null;
 
   const isGroup = details?.kind === 'group';
-  const isAdmin = details?.my_role === 'admin';
+  const isDeleted = !!details?.deleted_at;
+  // A deleted group can't be changed, so admins get no edit controls
+  const isAdmin = details?.my_role === 'admin' && !isDeleted;
   const me = details?.members.find(m => m.is_me);
   const other = details?.members.find(m => !m.is_me);
   const memberIds = new Set(details?.members.map(m => m.id));
@@ -215,11 +218,14 @@ const ConversationInfoPanel: React.FC<ConversationInfoPanelProps> = ({ conversat
   };
 
   const leaveGroup = async () => {
-    if (!me || !(await confirmDialog({ title: 'Leave this group?', message: 'You will stop receiving its messages.', confirmText: 'Leave', danger: true }))) return;
+    const asked = isDeleted
+      ? { title: 'Delete this chat?', message: 'The group and its messages disappear from your chats. This can\'t be undone.', confirmText: 'Delete chat' }
+      : { title: 'Leave this group?', message: 'You will stop receiving its messages.', confirmText: 'Leave' };
+    if (!me || !(await confirmDialog({ ...asked, danger: true }))) return;
     setBusy(true);
     try {
       await chatService.removeGroupMember(conversationId, me.id);
-      toast.success('You left the group');
+      toast.success(isDeleted ? 'Chat deleted' : 'You left the group');
       onClose();
       window.dispatchEvent(new CustomEvent(NAVIGATE_EVENT, { detail: '/chat' }));
     } catch (error) {
@@ -228,6 +234,38 @@ const ConversationInfoPanel: React.FC<ConversationInfoPanelProps> = ({ conversat
       setBusy(false);
     }
   };
+
+  // Like WhatsApp/Signal: everyone keeps the history read-only; an admin can restore it for a while
+  const deleteGroup = async () => {
+    if (!(await confirmDialog({
+      title: 'Delete this group?',
+      message: 'Nobody can send messages or add expenses here any more. Members keep the chat history. Admins can restore the group for 30 days.',
+      confirmText: 'Delete group', danger: true,
+    }))) return;
+    setBusy(true);
+    try {
+      try {
+        await chatService.deleteGroup(conversationId);
+      } catch (error) {
+        if (!(error instanceof AxiosError && error.response?.data?.code === 'unsettled')) throw error;
+        // Money still owed: say who owes whom and ask again
+        if (!(await confirmDialog({
+          title: 'Money isn\'t settled yet',
+          message: `${parseApiError(error)} Members can still settle up after the group is deleted.`,
+          confirmText: 'Delete anyway', danger: true,
+        }))) return;
+        await chatService.deleteGroup(conversationId, true);
+      }
+      toast.success('Group deleted');
+      await load();
+    } catch (error) {
+      toast.error(parseApiError(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const restoreGroup = () => run(() => chatService.restoreGroup(conversationId), 'Group restored');
 
   const title = isGroup ? details?.title : other?.name || other?.username;
   const avatar = isGroup ? details?.avatar_url : other?.avatar;
@@ -311,6 +349,12 @@ const ConversationInfoPanel: React.FC<ConversationInfoPanelProps> = ({ conversat
               <p className="text-sm text-muted-500 mt-1">
                 {isGroup ? `Group · ${details.members.length} members` : `@${other?.username}`}
               </p>
+              {isDeleted && (
+                <p className="mt-3 px-3 py-1.5 text-xs font-medium text-accent-700 bg-accent-50 rounded-lg text-center">
+                  {details.deleted_by_name ? `${details.deleted_by_name} deleted this group` : 'This group was deleted'}
+                  {' '}on {new Date(details.deleted_at!).toLocaleDateString()}
+                </p>
+              )}
             </div>
 
             {/* Description / about */}
@@ -507,14 +551,32 @@ const ConversationInfoPanel: React.FC<ConversationInfoPanelProps> = ({ conversat
             />
 
             {isGroup && (
-              <div className="px-6 py-4">
+              <div className="px-6 py-4 space-y-2">
+                {details.can_restore && (
+                  <button
+                    onClick={restoreGroup}
+                    disabled={busy}
+                    className="w-full flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-primary-700 bg-primary-50 hover:bg-primary-100 rounded-lg disabled:opacity-50"
+                  >
+                    <RotateCcw className="w-4 h-4" /> Restore group
+                  </button>
+                )}
                 <button
                   onClick={leaveGroup}
                   disabled={busy}
                   className="w-full flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-accent-600 bg-accent-50 hover:bg-accent-100 rounded-lg disabled:opacity-50"
                 >
-                  <Icon name="logout" size={16} /> Leave group
+                  {isDeleted ? <><Trash2 className="w-4 h-4" /> Delete chat</> : <><Icon name="logout" size={16} /> Leave group</>}
                 </button>
+                {isAdmin && (
+                  <button
+                    onClick={deleteGroup}
+                    disabled={busy}
+                    className="w-full flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-accent-600 hover:bg-accent-700 rounded-lg disabled:opacity-50"
+                  >
+                    <Trash2 className="w-4 h-4" /> Delete group
+                  </button>
+                )}
               </div>
             )}
           </div>
