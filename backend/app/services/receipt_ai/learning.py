@@ -130,7 +130,10 @@ def corrections_from(receipt: Receipt) -> list[tuple[str, str, str]]:
     for item in receipt.items:
         if item.raw_text:
             left.setdefault(item.raw_text, []).append(item)
-    for ai in raw.get("items") or []:
+    left_out = set(raw.get("leave_out_items") or [])  # taken out because the note asked, not misread
+    for n, ai in enumerate(raw.get("items") or []):
+        if n in left_out:
+            continue
         printed = (ai.get("raw_text") or "")[:300]
         key = line_key(printed)
         if not key:
@@ -154,7 +157,8 @@ def corrections_from(receipt: Receipt) -> list[tuple[str, str, str]]:
     # Discounts and charges printed on the receipt, by label (amounts can be recalculated from a percent)
     ai_adjustments: dict[str, list[dict]] = {}
     for a in raw.get("adjustments") or []:
-        if not a.get("already_included_in_items"):
+        only_left_out = a.get("applies_to_items") and set(a["applies_to_items"]) <= left_out
+        if not a.get("already_included_in_items") and not only_left_out:
             ai_adjustments.setdefault((a.get("label") or "").strip().lower(), []).append(a)
     for a in receipt.adjustments:
         if a.source != "printed":

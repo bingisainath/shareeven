@@ -584,6 +584,10 @@ async def apply_extraction(db: AsyncSession, receipt: Receipt, data: ReceiptExtr
 
     await db.flush()  # adjustment ids
     warnings.extend(match_bill_discounts(receipt))
+    left_out = leave_out(receipt, [items[i] for i in dict.fromkeys(data.leave_out_items) if 0 <= i < len(items)])
+    if left_out:
+        warnings.append(left_out)
+        items = [i for i in items if i in receipt.items]
     await _add_store_rule(db, receipt)
     await db.flush()
     if fixed:
@@ -776,6 +780,44 @@ def match_bill_discounts(receipt: Receipt) -> list[str]:
                      f"{'all the items' if everything else f'the other {len(base)} items'}, so it's applied to "
                      f"{'them' if everything else 'those'}")
     return notes
+
+
+def leave_out(receipt: Receipt, drop: list[ReceiptItem]) -> str | None:
+    """
+    Take out the lines the uploader's note asked to leave out of the split ("remove the Pringles"),
+    with their share of every discount, and lower the receipt total by what they cost after those
+    discounts. The other items keep exactly what they cost before. Returns a note for the review screen.
+    """
+    if not drop:
+        return None
+    result, error = compute(receipt)
+    if result is None or error:
+        return None
+    currency = receipt.currency or "EUR"
+    drop_ids = {i.id for i in drop}
+    removed = sum(result.item_net.get(i, 0) for i in drop_ids)  # voided lines cost nothing
+    by_id = {a.id: a for a in receipt.adjustments}
+    for item_id in drop_ids:
+        for adjustment_id, part in result.item_adjustments.get(item_id, []):
+            by_id[adjustment_id].amount_minor -= part
+    kept = []
+    for a in receipt.adjustments:
+        targets = [t for t in a.item_ids or [] if t not in drop_ids]
+        if a.item_ids and not targets:
+            continue  # only for the lines taken out
+        a.item_ids = targets
+        if a.allocation not in ("equal", "assign"):
+            a.scope = "bill" if not targets else ("item" if len(targets) == 1 else "group")
+        kept.append(a)
+    receipt.adjustments = kept
+    receipt.items = [i for i in receipt.items if i.id not in drop_ids]
+    for position, item in enumerate(receipt.items):
+        item.position = position
+    if receipt.printed_total_minor is not None:
+        receipt.printed_total_minor -= removed
+    names = ", ".join(i.name for i in drop)
+    total = f" The total is now {format_minor(receipt.printed_total_minor, currency)}." if receipt.printed_total_minor is not None else ""
+    return f"Left out {names} ({format_minor(removed, currency)}) as the note asked.{total}"
 
 
 def after_own_discounts(receipt: Receipt) -> dict[int, int]:
