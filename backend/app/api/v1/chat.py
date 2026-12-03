@@ -150,6 +150,7 @@ async def get_conversations(
                 "mutedUntil": muted_until_view(my_membership),
                 "isArchived": my_membership.archived_at is not None,
                 "isBlocked": bool(other_user and other_user.id in my_blocks),
+                "deletedAt": conv.deleted_at.isoformat() if conv.deleted_at else None,
                 "otherUserId": str(other_user.id) if other_user else None,
                 "isTyping": False,
             })
@@ -273,7 +274,6 @@ async def get_messages(
                 "sender": {
                     "id": str(sender.id),
                     "username": sender.username,
-                    "email": sender.email,
                     "avatar": media_storage.sign_url(sender.avatar)
                 } if sender else None
             }
@@ -477,7 +477,6 @@ async def create_conversation(
                 other_user = {
                     "id": str(other_user_obj.id),
                     "username": other_user_obj.username,
-                    "email": other_user_obj.email,
                     "avatar": media_storage.sign_url(other_user_obj.avatar)
                 }
 

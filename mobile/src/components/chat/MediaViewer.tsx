@@ -34,6 +34,7 @@ interface Props {
   index: number | null;
   onClose: () => void;
   onForward?: (id: string) => void;
+  canSave?: boolean; // false: no Save button (e.g. a photo still on this phone, not sent yet)
 }
 
 /** Where a swipe lands: the next or previous page when it went far or fast enough, else back. */
@@ -43,7 +44,7 @@ export function swipeTarget(current: number, count: number, dx: number, vx: numb
   return current;
 }
 
-const MediaViewer: React.FC<Props> = ({ items, index, onClose, onForward }) => {
+const MediaViewer: React.FC<Props> = ({ items, index, onClose, onForward, canSave = true }) => {
   const { width, height } = useWindowDimensions();
   const [current, setCurrent] = useState(index ?? 0);
   const [chrome, setChrome] = useState(true); // the top bar; a tap on a photo hides or shows it
@@ -83,6 +84,8 @@ const MediaViewer: React.FC<Props> = ({ items, index, onClose, onForward }) => {
   }, [offset]);
 
   const toggleChrome = useCallback(() => setChrome((c) => !c), []);
+  // Only lines with something in them: an empty second line pushed a lone name (a profile photo) off centre
+  const subtitle = [item?.timestamp && clockTime(item.timestamp), items.length > 1 && `${current + 1} of ${items.length}`].filter(Boolean).join(' · ');
 
   const save = async () => {
     if (!item || saving) return;
@@ -109,20 +112,20 @@ const MediaViewer: React.FC<Props> = ({ items, index, onClose, onForward }) => {
         {chrome && <SafeAreaView style={styles.top} edges={['top']}>
           <Pressable onPress={onClose} hitSlop={10} style={styles.icon} accessibilityLabel="Close"><X size={24} color="#fff" /></Pressable>
           <View style={styles.title}>
-            <Text style={styles.name} numberOfLines={1}>{item?.senderName || ''}</Text>
-            <Text style={styles.sub}>{[item?.timestamp && clockTime(item.timestamp), items.length > 1 && `${current + 1} of ${items.length}`].filter(Boolean).join(' · ')}</Text>
+            {!!item?.senderName && <Text style={styles.name} numberOfLines={1}>{item.senderName}</Text>}
+            {!!subtitle && <Text style={styles.sub}>{subtitle}</Text>}
           </View>
           {onForward && item && (
             <Pressable onPress={() => onForward(item.id)} hitSlop={10} style={styles.icon} accessibilityLabel="Forward"><Forward size={22} color="#fff" /></Pressable>
           )}
-          <Pressable onPress={save} disabled={saving} hitSlop={10} style={styles.icon} accessibilityLabel="Save to phone">
+          {canSave && <Pressable onPress={save} disabled={saving} hitSlop={10} style={styles.icon} accessibilityLabel="Save to phone">
             {saving || download ? (
               <View style={styles.saving}>
                 <ActivityIndicator size="small" color="#fff" />
                 {download?.progress !== undefined && download.progress < 1 && <Text style={styles.sub}>{Math.floor(download.progress * 100)}%</Text>}
               </View>
             ) : <Download size={22} color="#fff" />}
-          </Pressable>
+          </Pressable>}
         </SafeAreaView>}
       </View>
     </Modal>
@@ -178,7 +181,7 @@ const styles = StyleSheet.create({
   fill: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   top: { position: 'absolute', left: 0, right: 0, top: 0, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, paddingBottom: 8, backgroundColor: 'rgba(0,0,0,0.45)' },
   icon: { padding: 10 },
-  title: { flex: 1 },
+  title: { flex: 1, justifyContent: 'center' },
   name: { color: '#fff', fontSize: 15, fontWeight: '600' },
   sub: { color: 'rgba(255,255,255,0.7)', fontSize: 12 },
 });

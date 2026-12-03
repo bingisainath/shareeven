@@ -240,6 +240,46 @@ def test_simplify_chain():
     assert sorted((d.from_user, d.to_user, d.amount) for d in raw) == [("a", "b", 1000), ("b", "c", 1000)]
 
 
+def _settles(nets, debts):
+    left = {cur: dict(users) for cur, users in nets.items()}
+    for d in debts:
+        left.setdefault(d.currency, {})
+        left[d.currency][d.from_user] = left[d.currency].get(d.from_user, 0) + d.amount
+        left[d.currency][d.to_user] = left[d.currency].get(d.to_user, 0) - d.amount
+    return all(v == 0 for users in left.values() for v in users.values())
+
+
+def test_simplify_uses_fewest_payments():
+    # Matching biggest debtor with biggest creditor alone needs 5 payments here; 4 is enough
+    # (b+e and c+d+f each settle among themselves)
+    nets = {"EUR": {"a": 450, "b": -37, "e": -207, "d": -206, "c": -200, "f": 200}}
+    debts = simplify(nets)
+    assert _settles(nets, debts)
+    assert len(debts) == 4
+
+
+def test_simplify_pays_matching_amounts_directly():
+    nets = {"EUR": {"a": -1000, "b": -500, "c": 500, "d": 1000}}
+    assert sorted((d.from_user, d.to_user, d.amount) for d in simplify(nets)) == [("a", "d", 1000), ("b", "c", 500)]
+
+
+def test_pairwise_adds_up_with_several_payers():
+    # Rounding each share across two payers on its own left the pairwise debts a cent off the balances
+    rng = random.Random(3)
+    for _ in range(300):
+        people = ["a", "b", "c", "d"]
+        expenses = []
+        for _ in range(rng.randint(1, 5)):
+            amount = rng.randint(1, 9999)
+            payers = rng.sample(people, rng.randint(1, 3))
+            sharers = rng.sample(people, rng.randint(1, 4))
+            expenses.append(expense("EUR", dict(zip(payers, allocate(amount, [1] * len(payers)))),
+                                    dict(zip(sharers, allocate(amount, [1] * len(sharers))))))
+        nets = net_balances(expenses, [])
+        assert _settles(nets, pairwise(expenses, []))
+        assert _settles(nets, simplify(nets))
+
+
 def test_settlement_clears_debt_and_currencies_stay_separate():
     e1 = expense("EUR", {"a": 1000}, {"b": 1000})
     e2 = expense("INR", {"b": 50000}, {"a": 50000})

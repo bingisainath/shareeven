@@ -4,7 +4,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { launchImageLibrary } from 'react-native-image-picker';
-import { Archive, ArchiveRestore, Ban, Bell, Flag, BellOff, Camera, ChevronRight, Images, Info, LogOut, Pin, PinOff, Type, UserPlus, Wallet, X } from 'lucide-react-native';
+import axios from 'axios';
+import { Archive, ArchiveRestore, Ban, Bell, Flag, BellOff, Camera, ChevronRight, Images, Info, LogOut, Pin, PinOff, RotateCcw, Trash2, Type, UserPlus, Wallet, X } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Avatar from '../../components/common/Avatar';
 import MediaViewer from '../../components/chat/MediaViewer';
@@ -58,12 +59,14 @@ const ChatInfoScreen: React.FC<NativeStackScreenProps<AppStackParams, 'ChatInfo'
   }, [conversationId, navigation]);
 
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { if (addMembers && details?.my_role === 'admin') setAdding(true); }, [addMembers, details]);
+  useEffect(() => { if (addMembers && details?.my_role === 'admin' && !details.deleted_at) setAdding(true); }, [addMembers, details]);
 
   if (!details) return <View style={styles.center}><ActivityIndicator color={colors.primary700} /></View>;
 
   const isGroup = details.kind === 'group';
-  const isAdmin = details.my_role === 'admin';
+  const isDeleted = !!details.deleted_at;
+  // A deleted group can't be changed, so admins get no edit controls
+  const isAdmin = details.my_role === 'admin' && !isDeleted;
   const other = details.members.find((m) => !m.is_me);
   const title = isGroup ? details.title : other?.name || other?.username;
   const photoUrl = (isGroup ? details.avatar_url : other?.avatar) || undefined;
@@ -138,10 +141,12 @@ const ChatInfoScreen: React.FC<NativeStackScreenProps<AppStackParams, 'ChatInfo'
     ]);
   };
 
-  const leave = () => showAlert('Leave this group?', 'You will stop receiving its messages.', [
+  const leave = () => showAlert(
+    isDeleted ? 'Delete this chat?' : 'Leave this group?',
+    isDeleted ? "The group and its messages disappear from your chats. This can't be undone." : 'You will stop receiving its messages.', [
     { text: 'Cancel', style: 'cancel' },
     {
-      text: 'Leave', style: 'destructive',
+      text: isDeleted ? 'Delete chat' : 'Leave', style: 'destructive',
       onPress: async () => {
         try {
           await chatApi.leave(conversationId, me.id);
@@ -150,6 +155,33 @@ const ChatInfoScreen: React.FC<NativeStackScreenProps<AppStackParams, 'ChatInfo'
         } catch (e) {
           showAlert("Couldn't leave", errorMessage(e));
         }
+      },
+    },
+  ]);
+
+  // Like WhatsApp/Signal: everyone keeps the history read-only; an admin can restore it for a while
+  const deleteGroup = () => showAlert('Delete this group?',
+    'Nobody can send messages or add expenses here any more. Members keep the chat history. Admins can restore the group for 30 days.', [
+    { text: 'Cancel', style: 'cancel' },
+    {
+      text: 'Delete group', style: 'destructive',
+      onPress: async () => {
+        try {
+          await chatApi.deleteGroup(conversationId);
+        } catch (e) {
+          if (!(axios.isAxiosError(e) && (e.response?.data as { code?: string } | undefined)?.code === 'unsettled')) {
+            showAlert("Couldn't delete the group", errorMessage(e));
+            return;
+          }
+          // Money still owed: say who owes whom and ask again
+          showAlert("Money isn't settled yet", `${errorMessage(e)} Members can still settle up after the group is deleted.`, [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Delete anyway', style: 'destructive', onPress: () => run(() => chatApi.deleteGroup(conversationId, true)) },
+          ]);
+          return;
+        }
+        await load();
+        useChat.getState().loadConversations().catch(() => undefined);
       },
     },
   ]);
@@ -183,6 +215,11 @@ const ChatInfoScreen: React.FC<NativeStackScreenProps<AppStackParams, 'ChatInfo'
           )}
           <Text style={styles.title}>{title}</Text>
           <Text style={styles.subtitle}>{isGroup ? `Group · ${details.members.length} members` : `@${other?.username}`}</Text>
+          {isDeleted && (
+            <Text style={styles.deletedNote}>
+              {details.deleted_by_name ? `${details.deleted_by_name} deleted this group` : 'This group was deleted'} on {new Date(details.deleted_at!).toLocaleDateString()}
+            </Text>
+          )}
           {!(isGroup && isAdmin) && (isGroup ? details.description : other?.bio) ? <Text style={styles.about}>{isGroup ? details.description : other?.bio}</Text> : null}
         </View>
 
@@ -278,8 +315,20 @@ const ChatInfoScreen: React.FC<NativeStackScreenProps<AppStackParams, 'ChatInfo'
           <Row icon={Flag} label={isGroup ? 'Report group' : `Report ${title}`} danger onPress={report} />
           {isGroup && (
             <>
+              {details.can_restore && (
+                <>
+                  <Divider />
+                  <Row icon={RotateCcw} label="Restore group" onPress={() => run(() => chatApi.restoreGroup(conversationId))} />
+                </>
+              )}
               <Divider />
-              <Row icon={LogOut} label="Leave group" danger onPress={leave} />
+              <Row icon={isDeleted ? Trash2 : LogOut} label={isDeleted ? 'Delete chat' : 'Leave group'} danger onPress={leave} />
+              {isAdmin && (
+                <>
+                  <Divider />
+                  <Row icon={Trash2} label="Delete group" danger onPress={deleteGroup} />
+                </>
+              )}
             </>
           )}
         </View>
@@ -324,6 +373,7 @@ const styles = StyleSheet.create({
   camera: { position: 'absolute', right: -2, bottom: -2, width: 32, height: 32, borderRadius: 16, backgroundColor: colors.primary700, alignItems: 'center', justifyContent: 'center', borderWidth: 3, borderColor: colors.white },
   title: { marginTop: space(3), fontSize: 22, fontWeight: '700', color: colors.muted900 },
   subtitle: { marginTop: space(1), fontSize: 14, color: colors.muted500 },
+  deletedNote: { marginTop: space(3), marginHorizontal: space(6), paddingHorizontal: space(3), paddingVertical: space(1.5), borderRadius: radius.md, overflow: 'hidden', backgroundColor: colors.danger50, color: colors.danger600, fontSize: 12, fontWeight: '600', textAlign: 'center' },
   about: { marginTop: space(3), paddingHorizontal: space(8), fontSize: 14, color: colors.muted700, textAlign: 'center' },
   section: { marginTop: space(3), backgroundColor: colors.white },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: space(4) },

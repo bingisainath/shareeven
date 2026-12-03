@@ -8,10 +8,13 @@ Permissions:
 - any member can add an expense, and edit one that isn't locked
 - the person who added it, or a group admin, can delete it
 - group admins can lock, unlock and restore (in a DM both people count as admins)
+- in a deleted group only settling up and reminders still work, so money can be cleared
 """
 
 import uuid
 from datetime import datetime, timezone
+from types import SimpleNamespace
+from typing import Optional
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -19,11 +22,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.conversation import Conversation
 from app.models.conversation_member import ConversationMember, MemberRole
-from app.models.expense import ConversationSettings, Expense, ExpenseEvent, ExpensePayer, ExpenseShare
+from app.models.expense import ConversationSettings, Expense, ExpenseEvent, ExpensePayer, ExpenseShare, Settlement
 from app.models.user import User
 from app.services import media_storage
+from app.services.balances import net_balances, pairwise, simplify
 from app.services.message_service import MessageService
 from app.services.money import format_minor
+from app.services.safety import GROUP_DELETED
 
 CATEGORIES = {
     "groceries", "food", "drinks", "transport", "travel", "rent", "utilities",
@@ -41,7 +46,8 @@ class Access:
         return self.conversation.kind == "dm" or self.member.role == MemberRole.ADMIN
 
 
-async def load_access(db: AsyncSession, conversation_id: uuid.UUID, user: User) -> Access:
+async def load_access(db: AsyncSession, conversation_id: uuid.UUID, user: User, writing: bool = False) -> Access:
+    """The member's access to a chat; writing=True refuses deleted groups (they're read-only)."""
     conversation = await db.get(Conversation, conversation_id)
     member = (await db.execute(
         select(ConversationMember).where(
@@ -51,14 +57,16 @@ async def load_access(db: AsyncSession, conversation_id: uuid.UUID, user: User) 
     )).scalar_one_or_none()
     if conversation is None or member is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
+    if writing and conversation.deleted_at is not None:
+        raise HTTPException(status_code=400, detail=GROUP_DELETED)
     return Access(conversation, member)
 
 
-async def load_expense(db: AsyncSession, expense_id: uuid.UUID, user: User) -> tuple[Expense, Access]:
+async def load_expense(db: AsyncSession, expense_id: uuid.UUID, user: User, writing: bool = False) -> tuple[Expense, Access]:
     expense = await db.get(Expense, expense_id)
     if expense is None:
         raise HTTPException(status_code=404, detail="Expense not found")
-    access = await load_access(db, expense.conversation_id, user)
+    access = await load_access(db, expense.conversation_id, user, writing)
     return expense, access
 
 
@@ -69,6 +77,33 @@ async def get_settings(db: AsyncSession, conversation_id: uuid.UUID) -> Conversa
         db.add(found)
         await db.flush()
     return found
+
+
+async def debts(db: AsyncSession, conversation_id: uuid.UUID, simplified: Optional[bool] = None):
+    """(simplified?, nets per currency, who pays whom) for one chat, as its settings say to show them."""
+    settings = await get_settings(db, conversation_id)
+    use_simplified = settings.simplify_debts if simplified is None else simplified
+    expenses = (await db.execute(
+        select(Expense).where(Expense.conversation_id == conversation_id, Expense.deleted_at.is_(None))
+    )).scalars().all()
+    settlements = (await db.execute(
+        select(Settlement).where(Settlement.conversation_id == conversation_id, Settlement.deleted_at.is_(None))
+    )).scalars().all()
+    plain_expenses = [
+        SimpleNamespace(
+            currency=e.currency,
+            payers=[(str(p.user_id), p.amount_minor) for p in e.payers],
+            shares=[(str(s.user_id), s.amount_minor) for s in e.shares],
+        )
+        for e in expenses
+    ]
+    plain_settlements = [
+        SimpleNamespace(currency=s.currency, from_user=str(s.from_user), to_user=str(s.to_user), amount=s.amount_minor)
+        for s in settlements
+    ]
+    nets = net_balances(plain_expenses, plain_settlements)
+    debts = simplify(nets) if use_simplified else pairwise(plain_expenses, plain_settlements)
+    return use_simplified, nets, debts
 
 
 async def member_users(db: AsyncSession, conversation_id: uuid.UUID) -> dict[str, User]:

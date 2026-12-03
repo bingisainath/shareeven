@@ -16,6 +16,7 @@ from app.models.safety import UserBlock
 
 YOU_BLOCKED = "You blocked this person. Unblock them to send messages."
 CANT_MESSAGE = "You can't message this person."
+GROUP_DELETED = "This group was deleted"
 
 
 async def is_blocked_either_way(db: AsyncSession, a: uuid.UUID, b: uuid.UUID) -> bool:
@@ -41,8 +42,10 @@ async def who_blocked(db: AsyncSession, user_id: uuid.UUID, among: list[uuid.UUI
 
 
 async def direct_message_refusal(db: AsyncSession, conversation_id: uuid.UUID, sender_id: uuid.UUID) -> str | None:
-    """Why sender_id can't send in this chat, or None. Only direct chats are affected."""
+    """Why sender_id can't send in this chat, or None: a block (direct chats) or a deleted group."""
     conversation = await db.get(Conversation, conversation_id)
+    if conversation is not None and conversation.deleted_at is not None:
+        return GROUP_DELETED
     if conversation is None or conversation.kind != "dm":
         return None
     other = (await db.execute(select(ConversationMember.user_id).where(

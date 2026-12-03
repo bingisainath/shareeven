@@ -41,11 +41,11 @@ def _ok(data, message: str = "OK") -> dict:
     return {"success": True, "message": message, "data": data}
 
 
-async def _load(db: AsyncSession, receipt_id: uuid.UUID, user: User) -> tuple[Receipt, svc.Access]:
+async def _load(db: AsyncSession, receipt_id: uuid.UUID, user: User, writing: bool = False) -> tuple[Receipt, svc.Access]:
     receipt = await db.get(Receipt, receipt_id)
     if receipt is None:
         raise HTTPException(status_code=404, detail="Receipt not found")
-    return receipt, await svc.load_access(db, receipt.conversation_id, user)
+    return receipt, await svc.load_access(db, receipt.conversation_id, user, writing)
 
 
 def _setup_error(e: pipeline.ScanSetupError) -> HTTPException:
@@ -61,7 +61,7 @@ async def create_receipt(
     db: AsyncSession = Depends(get_db),
 ):
     await rl.enforce((rl.RECEIPT_SCANS_PER_USER, str(current_user.id)))
-    await svc.load_access(db, conversation_id, current_user)
+    await svc.load_access(db, conversation_id, current_user, writing=True)
     if len(body.image_urls) > settings.RECEIPT_MAX_IMAGES:
         raise HTTPException(status_code=400, detail=f"Up to {settings.RECEIPT_MAX_IMAGES} photos per receipt")
     urls = [media_storage.unsigned(u) for u in body.image_urls]
@@ -152,7 +152,7 @@ async def update_receipt(
     db: AsyncSession = Depends(get_db),
 ):
     """Save the review screen (items, who they're for, discounts, payers) and recompute the split."""
-    receipt, _ = await _load(db, receipt_id, current_user)
+    receipt, _ = await _load(db, receipt_id, current_user, writing=True)
     await _editable(db, receipt)
     currency = body.currency.upper()
     if not is_supported(currency):
@@ -241,7 +241,7 @@ async def retry_receipt(
 ):
     """Read the photos again (replaces any edits). Only the uploader, since it uses their scans."""
     await rl.enforce((rl.RECEIPT_SCANS_PER_USER, str(current_user.id)))
-    receipt, _ = await _load(db, receipt_id, current_user)
+    receipt, _ = await _load(db, receipt_id, current_user, writing=True)
     if receipt.uploaded_by != current_user.id:
         raise HTTPException(status_code=403, detail="Only the person who uploaded it can scan it again")
     if receipt.status in ("processing", "saved"):
@@ -263,7 +263,7 @@ async def discard_receipt(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    receipt, access = await _load(db, receipt_id, current_user)
+    receipt, access = await _load(db, receipt_id, current_user, writing=True)
     if receipt.status == "saved" or receipt.expense_id:
         raise HTTPException(status_code=400, detail="This receipt is part of an expense; delete the expense instead")
     if not (access.is_admin or receipt.uploaded_by == current_user.id):
@@ -309,7 +309,7 @@ async def save_receipt(
     db: AsyncSession = Depends(get_db),
 ):
     """Turn the reviewed receipt into an itemized expense (or update the one it already made)."""
-    receipt, _ = await _load(db, receipt_id, current_user)
+    receipt, _ = await _load(db, receipt_id, current_user, writing=True)
     await _editable(db, receipt)
     if receipt.status == "failed" or not receipt.items:
         raise HTTPException(status_code=400, detail="There's nothing to save on this receipt")
@@ -411,7 +411,7 @@ async def update_split_rules(
     db: AsyncSession = Depends(get_db),
 ):
     """Replace the chat's rules. An empty people list means everyone, split equally."""
-    access = await svc.load_access(db, conversation_id, current_user)
+    access = await svc.load_access(db, conversation_id, current_user, writing=True)
     if not access.is_admin:
         raise HTTPException(status_code=403, detail="Only group admins can change split rules")
     members = await svc.member_users(db, conversation_id)

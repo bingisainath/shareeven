@@ -24,6 +24,7 @@ import { mediaUrl } from '../../config';
 import { categoryLabel } from '../../utils/receiptCategories';
 import { AdjustmentDraft, AdjustmentEditor, DISCOUNT_KINDS, ItemDraft, ItemEditor, kindLabel } from '../../components/expenses/ReceiptEditors';
 import { showAlert } from '../../components/common/Dialog';
+import { useKeyboardOffset } from '../../hooks/useKeyboardOffset';
 
 const MAX_PHOTOS = 4;
 const PRESETS = [10, 15, 20];
@@ -75,6 +76,30 @@ const ScanReceiptScreen: React.FC<NativeStackScreenProps<AppStackParams, 'ScanRe
   const [syncing, setSyncing] = useState(false);
   const pushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestNo = useRef(0);
+  const keyboard = useKeyboardOffset();
+  const pickScroll = useRef<ScrollView>(null);
+  // Scans read earlier but not saved yet: the server keeps them, so they open without scanning again
+  const [drafts, setDrafts] = useState<Awaited<ReturnType<typeof expenseService.openReceipts>>>([]);
+
+  useEffect(() => {
+    if (stage !== 'pick') return;
+    expenseService.openReceipts(conversationId).then(setDrafts).catch(() => undefined);
+  }, [conversationId, stage]);
+
+  const openDraft = (id: string) => {
+    setReceiptId(id);
+    setSteps([]);
+    setStage('reading');
+  };
+
+  const discardDraft = (id: string) => showAlert('Discard this scan?', 'You would need to scan the receipt again.', [
+    { text: 'Cancel', style: 'cancel' },
+    {
+      text: 'Discard', style: 'destructive', onPress: () => expenseService.discardReceipt(id)
+        .then(() => setDrafts((list) => list.filter((d) => d.id !== id)))
+        .catch((e) => showAlert("Couldn't discard", errorMessage(e))),
+    },
+  ]);
 
   useEffect(() => navigation.setOptions({ title: stage === 'review' ? 'Who is each item for?' : 'Scan receipt' }), [navigation, stage]);
 
@@ -210,7 +235,8 @@ const ScanReceiptScreen: React.FC<NativeStackScreenProps<AppStackParams, 'ScanRe
   // ---------- render
   if (stage === 'pick') {
     return (
-      <ScrollView contentContainerStyle={styles.content}>
+      <View ref={keyboard.ref} style={[styles.flex, { paddingBottom: keyboard.offset }]}>
+      <ScrollView ref={pickScroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.tips}>
           <Text style={styles.tipsTitle}>Take a clear photo</Text>
           <Text style={styles.tip}>• Sharp, not blurry: hold still and let the camera focus</Text>
@@ -244,9 +270,34 @@ const ScanReceiptScreen: React.FC<NativeStackScreenProps<AppStackParams, 'ScanRe
           placeholderTextColor={colors.muted400}
           style={styles.note}
           accessibilityLabel="Note for the scan"
+          // Keep the note and the button above the keyboard once it has opened
+          onFocus={() => setTimeout(() => pickScroll.current?.scrollToEnd({ animated: true }), 350)}
         />
         <Button title="Read receipt" onPress={start} disabled={!photos.length} style={{ marginTop: space(4) }} />
+        {drafts.length > 0 && (
+          <View style={styles.drafts}>
+            <Text style={styles.draftsTitle}>Not finished yet</Text>
+            {drafts.map((d) => (
+              <Pressable key={d.id} onPress={() => openDraft(d.id)} style={styles.draft}
+                accessibilityLabel={`Continue ${d.store_name || 'receipt'}`}>
+                {d.images[0] ? <Image source={{ uri: mediaUrl(d.images[0]) }} style={styles.draftImage} /> : <View style={styles.draftImage} />}
+                <View style={styles.flex}>
+                  <Text style={styles.draftName} numberOfLines={1}>{d.store_name || 'Receipt'}</Text>
+                  <Text style={styles.draftMeta} numberOfLines={1}>
+                    {d.status === 'processing' ? 'Still reading…' : d.status === 'failed' ? 'Couldn’t read it' : 'Ready to review'} · {new Date(d.created_at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                  </Text>
+                </View>
+                {d.uploaded_by === me.id && (
+                  <Pressable onPress={() => discardDraft(d.id)} hitSlop={10} accessibilityLabel="Discard this scan">
+                    <X size={18} color={colors.muted500} />
+                  </Pressable>
+                )}
+              </Pressable>
+            ))}
+          </View>
+        )}
       </ScrollView>
+      </View>
     );
   }
 
@@ -324,8 +375,8 @@ const ScanReceiptScreen: React.FC<NativeStackScreenProps<AppStackParams, 'ScanRe
   };
 
   return (
-    <View style={styles.flex}>
-      <ScrollView contentContainerStyle={styles.content}>
+    <View ref={keyboard.ref} style={[styles.flex, { paddingBottom: keyboard.offset }]}>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.header}>
           <Text style={styles.store} numberOfLines={1}>{receipt.store_name || 'Receipt'}</Text>
           <Pressable onPress={() => setPickingCurrency(true)} style={styles.currency} accessibilityLabel={`Currency ${currency}, change`}>
@@ -337,7 +388,13 @@ const ScanReceiptScreen: React.FC<NativeStackScreenProps<AppStackParams, 'ScanRe
           <Text style={styles.totalLabel}>Receipt total</Text>
           {editingTotal ? (
             <TextInput autoFocus keyboardType="decimal-pad" defaultValue={draft.printed_total || ''} style={styles.totalInput} accessibilityLabel="Receipt total"
-              onEndEditing={(e) => { setEditingTotal(false); change((d) => ({ ...d, printed_total: e.nativeEvent.text.trim() || null })); }} />
+              onEndEditing={(e) => {
+                // Read the text now: React Native clears the event once this handler returns, and the
+                // change() updater runs later (reading it there crashed the screen)
+                const text = (e.nativeEvent.text || '').trim();
+                setEditingTotal(false);
+                change((d) => ({ ...d, printed_total: text || null }));
+              }} />
           ) : (
             <Pressable onPress={() => setEditingTotal(true)} style={styles.totalValue} accessibilityLabel="Edit the receipt total">
               <Text style={[styles.totalAmount, !!difference && { color: colors.danger600 }]}>
@@ -599,6 +656,11 @@ const ScanReceiptScreen: React.FC<NativeStackScreenProps<AppStackParams, 'ScanRe
       <View style={styles.footer}>
         {blocking && <Text style={styles.blocking}>{blocking}</Text>}
         <Button title={`Save expense${totals ? ` · ${formatMinor(totals.computed_total_minor, currency)}` : ''}`} onPress={save} loading={saving} disabled={!!blocking} />
+        {/* Every change is already saved on the server: the scan waits under "Not finished yet" */}
+        <Button title="Finish later" variant="secondary" disabled={saving} onPress={async () => {
+          if (pushTimer.current) { clearTimeout(pushTimer.current); pushTimer.current = null; await push(draft); }
+          navigation.goBack();
+        }} />
       </View>
     </View>
   );
@@ -613,6 +675,12 @@ const styles = StyleSheet.create({
   content: { padding: space(4), paddingBottom: space(10), backgroundColor: colors.background, flexGrow: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: space(8), backgroundColor: colors.white },
   lead: { fontSize: 15, color: colors.muted700, marginBottom: space(4) },
+  drafts: { marginTop: space(6), gap: space(2) },
+  draftsTitle: { fontSize: 14, fontWeight: '600', color: colors.muted700 },
+  draft: { flexDirection: 'row', alignItems: 'center', gap: space(3), padding: space(2), borderRadius: radius.lg, borderWidth: 1, borderColor: colors.muted200, backgroundColor: colors.white },
+  draftImage: { width: 40, height: 48, borderRadius: radius.sm, backgroundColor: colors.muted100 },
+  draftName: { fontSize: 14, fontWeight: '600', color: colors.muted900 },
+  draftMeta: { marginTop: 2, fontSize: 12, color: colors.muted500 },
   thumbs: { flexDirection: 'row', flexWrap: 'wrap', gap: space(2), marginBottom: space(4) },
   thumb: { width: 100, height: 130, borderRadius: radius.md, overflow: 'hidden', backgroundColor: colors.muted100 },
   thumbImage: { width: '100%', height: '100%' },

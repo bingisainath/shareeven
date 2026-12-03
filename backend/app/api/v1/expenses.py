@@ -9,7 +9,6 @@ import logging
 import re
 import uuid
 from datetime import datetime, timezone
-from types import SimpleNamespace
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -25,7 +24,6 @@ from app.services import expense_export
 from app.services import expense_service as svc
 from app.services import media_storage
 from app.services.message_service import MessageService
-from app.services.balances import net_balances, pairwise, simplify
 from app.services.money import CURRENCIES, MoneyError, format_minor, is_supported, to_minor
 from app.services.split_engine import split_manual, validate_payers
 from app.websocket.routes import publish_users
@@ -211,7 +209,7 @@ async def expenses_overview(
     totals: dict[str, dict] = {}
     people: dict[tuple[str, str], dict] = {}
     for chat_id in chat_ids:
-        _, _, debts = await _debts(db, chat_id)
+        _, _, debts = await svc.debts(db, chat_id)
         mine = [d for d in debts if me in (d.from_user, d.to_user)]
         if not mine:
             continue
@@ -263,7 +261,7 @@ async def create_expense(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    await svc.load_access(db, conversation_id, current_user)
+    await svc.load_access(db, conversation_id, current_user, writing=True)
     if body.split_mode == "itemized":
         raise HTTPException(status_code=400, detail="Itemized expenses come from a scanned receipt")
     currency = _currency(body.currency)
@@ -313,7 +311,7 @@ async def update_expense(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    expense, _ = await svc.load_expense(db, expense_id, current_user)
+    expense, _ = await svc.load_expense(db, expense_id, current_user, writing=True)
     if expense.deleted_at is not None:
         raise HTTPException(status_code=400, detail="Restore this expense before editing it")
     if expense.locked:
@@ -372,7 +370,7 @@ async def delete_expense(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    expense, access = await svc.load_expense(db, expense_id, current_user)
+    expense, access = await svc.load_expense(db, expense_id, current_user, writing=True)
     if expense.deleted_at is not None:
         return _ok(svc.serialize(expense), "Already deleted")
     if not (access.is_admin or expense.created_by == current_user.id):
@@ -395,7 +393,7 @@ async def restore_expense(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    expense, access = await svc.load_expense(db, expense_id, current_user)
+    expense, access = await svc.load_expense(db, expense_id, current_user, writing=True)
     if not (access.is_admin or expense.created_by == current_user.id):
         raise HTTPException(status_code=403, detail="Only the person who added it or an admin can restore it")
     if expense.deleted_at is None:
@@ -416,7 +414,7 @@ async def lock_expense(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    expense, access = await svc.load_expense(db, expense_id, current_user)
+    expense, access = await svc.load_expense(db, expense_id, current_user, writing=True)
     if not access.is_admin:
         raise HTTPException(status_code=403, detail="Only admins can lock expenses")
     if expense.locked != body.locked:
@@ -590,33 +588,6 @@ async def delete_settlement(
 
 # ------------------------------------------------------------------ balances & settings
 
-async def _debts(db: AsyncSession, conversation_id: uuid.UUID, simplified: Optional[bool] = None):
-    """(simplified?, nets per currency, who pays whom) for one chat, as its settings say to show them."""
-    settings = await svc.get_settings(db, conversation_id)
-    use_simplified = settings.simplify_debts if simplified is None else simplified
-    expenses = (await db.execute(
-        select(Expense).where(Expense.conversation_id == conversation_id, Expense.deleted_at.is_(None))
-    )).scalars().all()
-    settlements = (await db.execute(
-        select(Settlement).where(Settlement.conversation_id == conversation_id, Settlement.deleted_at.is_(None))
-    )).scalars().all()
-    plain_expenses = [
-        SimpleNamespace(
-            currency=e.currency,
-            payers=[(str(p.user_id), p.amount_minor) for p in e.payers],
-            shares=[(str(s.user_id), s.amount_minor) for s in e.shares],
-        )
-        for e in expenses
-    ]
-    plain_settlements = [
-        SimpleNamespace(currency=s.currency, from_user=str(s.from_user), to_user=str(s.to_user), amount=s.amount_minor)
-        for s in settlements
-    ]
-    nets = net_balances(plain_expenses, plain_settlements)
-    debts = simplify(nets) if use_simplified else pairwise(plain_expenses, plain_settlements)
-    return use_simplified, nets, debts
-
-
 def _user_view(u: User) -> dict:
     """A chat partner as the money screens show them; `pay` holds their payment app usernames."""
     return {"id": str(u.id), "username": u.username, "name": u.name, "avatar": media_storage.sign_url(u.avatar),
@@ -631,7 +602,7 @@ async def get_balances(
     db: AsyncSession = Depends(get_db),
 ):
     await svc.load_access(db, conversation_id, current_user)
-    use_simplified, nets, debts = await _debts(db, conversation_id, simplified)
+    use_simplified, nets, debts = await svc.debts(db, conversation_id, simplified)
     settings = await svc.get_settings(db, conversation_id)
 
     me = str(current_user.id)
@@ -692,7 +663,7 @@ async def update_expense_settings(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    access = await svc.load_access(db, conversation_id, current_user)
+    access = await svc.load_access(db, conversation_id, current_user, writing=True)
     if not access.is_admin:
         raise HTTPException(status_code=403, detail="Only group admins can change expense settings")
     settings = await svc.get_settings(db, conversation_id)
@@ -872,7 +843,7 @@ async def remind(
     from app.websocket.routes import pubsub
     access = await svc.load_access(db, conversation_id, current_user)
     currency = body.currency.upper()
-    _, _, debts = await _debts(db, conversation_id)
+    _, _, debts = await svc.debts(db, conversation_id)
     owed = next((d.amount for d in debts if d.currency == currency and d.from_user == str(body.user_id) and d.to_user == str(current_user.id)), 0)
     if owed <= 0:
         raise HTTPException(status_code=400, detail="They don't owe you anything here")

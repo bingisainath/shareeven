@@ -77,6 +77,7 @@ interface Conversation {
   members?: string[];
   otherUserId?: string | null; // direct chats: the other person
   isBlocked?: boolean; // direct chats: you blocked the other person
+  deletedAt?: string | null; // a deleted group: history stays readable, nothing new can be sent
 }
 
 interface ChatState {

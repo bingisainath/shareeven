@@ -1,6 +1,7 @@
 // src/components/MessageBubble.tsx
 import React from 'react';
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import ReadTicks from './ReadTicks';
 import { Check, CheckCheck, Clock, Download, FileText, Lock, Play, ReceiptText, RotateCw, ShieldAlert, X, XCircle } from 'lucide-react-native';
 import { useMediaSrc } from '../../crypto/media';
 import { UNREADABLE_TEXT } from '../../crypto/messages';
@@ -241,7 +242,7 @@ function statusIcon(status: Message['status']) {
     case 'sending': return <Clock size={13} color={muted} />;
     case 'sent': return <Check size={14} color={muted} />;
     case 'delivered': return <CheckCheck size={14} color={muted} />;
-    case 'read': return <CheckCheck size={14} color="#7dd3fc" />;
+    case 'read': return <ReadTicks />;
     case 'failed': return <XCircle size={13} color="#f6c3cb" />;
   }
 }

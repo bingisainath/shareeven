@@ -101,3 +101,9 @@ learning/
 developement/
 backend/ocr_debug/
 development/
+
+
+docs/brand
+
+# Local screenshots of bugs (not for the repo)
+issues pictures/

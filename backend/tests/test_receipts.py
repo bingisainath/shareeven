@@ -8,9 +8,9 @@ from sqlalchemy import select
 from app.config.settings import settings
 from app.models.ai import AppSetting, UserAISettings
 from app.models.message import Message
-from app.models.receipt import StoreDiscountRule
+from app.models.receipt import Receipt, StoreDiscountRule
 from app.services import secrets
-from app.services.receipt_ai import pipeline
+from app.services.receipt_ai import learning, pipeline
 from app.services.receipt_ai.base import ExtractionError, ExtractionResult
 from app.services.receipt_ai.schema import ReceiptExtraction
 from tests.test_media import upload
@@ -482,6 +482,33 @@ async def test_the_10_percent_falls_on_the_other_items_when_the_ai_assigned_the_
     assert all(nets[LATE_TESCO_LINES[n][0]] == 0 for n in SPECIAL_OFFER)
     assert all(v >= 0 for v in nets.values()) and receipt["totals"]["difference_minor"] == 0
 
+
+
+async def test_items_the_note_leaves_out_are_taken_out_with_their_share_of_the_discounts(client, six, fake_ai, db):
+    """'Remove the Pringles': the line is still read as printed, then taken out with its part of the
+    3-for-€10 deal and the 10% colleague discount, and the total drops by what it cost after them."""
+    people, group = await six()
+    colleague = {**adjustment("store_discount", "Colleague Discount", "-1.45"), "percent": "10"}
+    fake_ai.response = {
+        **TESCO,
+        "items": [item("Pringles", "3.50", category="snacks"), item("Crisps", "3.50", category="snacks"),
+                  item("Dip", "3.50", category="snacks"), item("Rice", "4.50", category="pantry")],
+        "adjustments": [adjustment("promotion", "Cc Any 3 For €10", "-0.50", [0, 1, 2]), colleague],
+        "total": "13.05",
+        "leave_out_items": [0],
+    }
+    receipt = await scan(client, people[0], group, note="remove the pringles")
+    assert [i["name"] for i in receipt["items"]] == ["Crisps", "Dip", "Rice"]
+    deal = next(a for a in receipt["adjustments"] if a["label"] == "Cc Any 3 For €10")
+    assert deal["item_indexes"] == [0, 1] and deal["amount_minor"] == -34
+    # Pringles: 3.50 - 0.16 (deal) - 0.34 (10%) = 3.00; the others cost what they did before
+    assert [i["net_minor"] for i in receipt["items"]] == [300, 300, 405]
+    assert receipt["printed_total_minor"] == 1005
+    assert receipt["totals"]["difference_minor"] == 0
+    assert any("Left out Pringles (€3.00)" in w and "€10.05" in w for w in receipt["warnings"])
+    # Saved as the AI's choice, not as a misread line to learn from
+    saved = await db.get(Receipt, uuid.UUID(receipt["id"]))
+    assert learning.corrections_from(saved) == []
 
 # ------------------------------------------------------------------ cheap path: OCR text -> small model
 

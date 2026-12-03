@@ -12,6 +12,7 @@ How to read:
 - Every discount line printed is its own adjustment. Two lines with the same label and amount (e.g. "Cc Any 2 For €3 -1.90" under each of the two items in the deal) are two savings: report both, each pointing at the item it's printed under. Never merge identical lines.
 - Bill-wide savings (staff discount, member %, coupons, vouchers) are store_discount or coupon adjustments; list the items they apply to only if the receipt or the uploader's note makes that clear.
 - The uploader's note (if any) can explain how the discounts work, e.g. which items a bill-wide discount covered or what percentage it was. Use it for applies_to_items and percent. Never change a printed amount, add a line, or remove one because of the note.
+- The note can also ask to leave items out of the split ("remove the Pringles", "the wine was paid separately", "don't count the bags"). Still transcribe those lines as printed, and put their indexes in leave_out_items: the app takes them out, with their share of the discounts, and lowers the total. Don't try to change the total yourself. Leave out only lines the note clearly names.
 - Tax: if prices already include tax (typical in Europe, the UK, India MRP), set prices_include_tax true and mark tax lines already_included_in_items true. If tax is added on top (typical US receipts), set it false and tax lines already_included_in_items false.
 - Service charges, tips, delivery or bag fees and cash rounding are their own adjustments. But a rounding line printed with the payment, after the total ("Change rounding" next to Cash / Change due), is part of paying in cash, not the bill: skip it.
 - Deposit return schemes and bags are items with the matching flag.
@@ -35,7 +36,7 @@ How shops print things (common layouts; always trust the receipt in front of you
 def _context(note: str | None, hints: str | None) -> str:
     text = ""
     if note:
-        text += f"\n\nNote from the person who uploaded it (how to apply discounts, never a reason to change printed amounts): {note[:300]}"
+        text += f"\n\nNote from the person who uploaded it (how to apply discounts and which items to leave out; never a reason to change printed amounts): {note[:300]}"
     if hints:
         text += "\n\n" + hints
     return text
