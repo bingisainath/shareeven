@@ -10,7 +10,7 @@ import { Camera, Images, X } from 'lucide-react-native';
 import Avatar from '../../components/common/Avatar';
 import { Banner, Button } from '../../components/common/ui';
 import { api, errorMessage } from '../../api/client';
-import { expenseService, Receipt, ReceiptUpdate, ScanStep } from '../../api/expenses';
+import { AISettings, expenseService, Receipt, ReceiptUpdate, ScanStep } from '../../api/expenses';
 import { onServerEvent } from '../../store/chat';
 import { useAuth } from '../../store/auth';
 import { formatMinor, parseMajor, toMajorString } from '../../utils/money';
@@ -86,6 +86,36 @@ const ScanReceiptScreen: React.FC<NativeStackScreenProps<AppStackParams, 'ScanRe
     expenseService.openReceipts(conversationId).then(setDrafts).catch(() => undefined);
   }, [conversationId, stage]);
 
+  // This month's scans: when they're used up, say so before any photo is taken or uploaded
+  const [usage, setUsage] = useState<AISettings['usage'] | null>(null);
+  const outOfScans = !!usage && usage.scans_this_month >= usage.monthly_limit;
+  // Each photo uses a scan, so no more photos than scans left
+  const scansLeft = usage ? Math.max(0, usage.monthly_limit - usage.scans_this_month) : null;
+  const maxPhotos = Math.min(MAX_PHOTOS, scansLeft ?? MAX_PHOTOS);
+  const scansUsedUp = useCallback((u: AISettings['usage']) => showAlert(
+    u.monthly_limit <= 0 ? 'Receipt scanning is paused' : 'No receipt scans left',
+    u.monthly_limit <= 0
+      ? 'Scanning is paused on your account. Questions? Write to support@shareeven.com. You can still add the expense manually.'
+      : `You've used all ${u.monthly_limit} receipt scans for this month. They reset on the 1st.`
+        + (u.pro || u.monthly_limit <= 0 ? ' Until then, add the expense manually.' : ' Upgrade to Pro for more scans, or add the expense manually.'),
+    [
+      { text: 'Not now', style: 'cancel' },
+      { text: 'Add manually', onPress: () => navigation.replace('AddExpense', { conversationId }) },
+      ...(u.pro || u.monthly_limit <= 0 ? [] : [{ text: 'Upgrade to Pro', onPress: () => navigation.navigate('Plan') }]),
+    ],
+  ), [navigation, conversationId]);
+
+  useEffect(() => {
+    if (stage !== 'pick') return;
+    let live = true;
+    expenseService.aiSettings().then((s) => {
+      if (!live) return;
+      setUsage(s.usage);
+      if (s.usage.scans_this_month >= s.usage.monthly_limit) scansUsedUp(s.usage);
+    }).catch(() => undefined); // the server still checks when the scan starts
+    return () => { live = false; };
+  }, [stage, scansUsedUp]);
+
   const openDraft = (id: string) => {
     setReceiptId(id);
     setSteps([]);
@@ -105,16 +135,18 @@ const ScanReceiptScreen: React.FC<NativeStackScreenProps<AppStackParams, 'ScanRe
 
   // ---- 1. photos
   const add = async (source: 'camera' | 'library') => {
+    if (outOfScans) return scansUsedUp(usage!);
     const options = { mediaType: 'photo' as const, quality: 0.8 as const, maxWidth: 2600, maxHeight: 2600 };
     if (source === 'camera' && !(await cameraAllowed())) return;
     const result = source === 'camera'
       ? await launchCamera({ ...options, saveToPhotos: false })
-      : await launchImageLibrary({ ...options, selectionLimit: MAX_PHOTOS - photos.length });
+      : await launchImageLibrary({ ...options, selectionLimit: Math.max(1, maxPhotos - photos.length) });
     if (result.errorCode) showAlert("Couldn't open the " + (source === 'camera' ? 'camera' : 'photos'), result.errorMessage || result.errorCode);
-    if (result.assets?.length) setPhotos((p) => [...p, ...result.assets!].slice(0, MAX_PHOTOS));
+    if (result.assets?.length) setPhotos((p) => [...p, ...result.assets!].slice(0, maxPhotos));
   };
 
   const start = async () => {
+    if (outOfScans) return scansUsedUp(usage!);
     setStage('uploading');
     try {
       const urls = [];
@@ -242,7 +274,8 @@ const ScanReceiptScreen: React.FC<NativeStackScreenProps<AppStackParams, 'ScanRe
           <Text style={styles.tip}>• Sharp, not blurry: hold still and let the camera focus</Text>
           <Text style={styles.tip}>• Good light, no shadow or glare across the text</Text>
           <Text style={styles.tip}>• The receipt flat, the whole width in the frame</Text>
-          <Text style={styles.tip}>• Long receipt? Up to {MAX_PHOTOS} photos, top to bottom</Text>
+          <Text style={styles.tip}>• Long receipt or several bills? Up to {MAX_PHOTOS} photos, top to bottom</Text>
+          <Text style={styles.tip}>• Each photo uses one scan{scansLeft === null ? '' : ` (${scansLeft} left this month)`}</Text>
           <Text style={styles.tipsNote}>If a photo is too blurry to read, we’ll ask you for a new one.</Text>
         </View>
         <View style={styles.thumbs}>
@@ -255,7 +288,7 @@ const ScanReceiptScreen: React.FC<NativeStackScreenProps<AppStackParams, 'ScanRe
             </View>
           ))}
         </View>
-        {photos.length < MAX_PHOTOS && (
+        {photos.length < maxPhotos && (
           <View style={styles.pickRow}>
             <Button title="Take photo" icon={Camera} onPress={() => add('camera')} style={styles.flex} />
             <Button title="Gallery" icon={Images} variant="secondary" onPress={() => add('library')} style={styles.flex} />
@@ -273,7 +306,7 @@ const ScanReceiptScreen: React.FC<NativeStackScreenProps<AppStackParams, 'ScanRe
           // Keep the note and the button above the keyboard once it has opened
           onFocus={() => setTimeout(() => pickScroll.current?.scrollToEnd({ animated: true }), 350)}
         />
-        <Button title="Read receipt" onPress={start} disabled={!photos.length} style={{ marginTop: space(4) }} />
+        <Button title={photos.length > 1 ? `Read receipt · uses ${photos.length} scans` : 'Read receipt'} onPress={start} disabled={!photos.length} style={{ marginTop: space(4) }} />
         {drafts.length > 0 && (
           <View style={styles.drafts}>
             <Text style={styles.draftsTitle}>Not finished yet</Text>

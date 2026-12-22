@@ -2,14 +2,16 @@
 // Pick receipt photos -> upload -> the AI reads them in the background -> review.
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, Check, Images } from 'lucide-react';
+import { Camera, Check, Crop, Images, Sparkles } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import { expenseService } from '../../services/expense.service';
-import type { Expense, Receipt, ScanStep } from '../../services/expense.service';
+import type { AISettings, Expense, Receipt, ScanStep } from '../../services/expense.service';
 import { mediaService } from '../../services/media.service';
 import { parseApiError } from '../../utils/apiError';
 import { RECEIPT_PROGRESS_EVENT, RECEIPT_READY_EVENT } from '../../utils/events';
 import { mediaTypeOf, resolveMediaUrl, validateFile } from '../../utils/media';
+import ImageCropper from './ImageCropper';
 import ReceiptReview from './ReceiptReview';
 import type { Member } from './shared';
 
@@ -37,6 +39,14 @@ const ReceiptScan: React.FC<Props> = ({ conversationId, members, currentUserId, 
   const cameraRef = useRef<HTMLInputElement>(null);
   const galleryRef = useRef<HTMLInputElement>(null);
   const currentId = useRef<string | undefined>(receiptId);
+  const [cropping, setCropping] = useState<number | null>(null); // index of the photo being cropped
+  // This month's scans: when they're used up, say so before any photo is picked or uploaded
+  const [usage, setUsage] = useState<AISettings['usage'] | null>(null);
+  const outOfScans = !!usage && usage.scans_this_month >= usage.monthly_limit;
+  // Each photo uses a scan, so no more photos than scans left
+  const scansLeft = usage ? Math.max(0, usage.monthly_limit - usage.scans_this_month) : null;
+  const maxPhotos = Math.min(MAX_PHOTOS, scansLeft ?? MAX_PHOTOS);
+  const navigate = useNavigate();
 
   const addStep = useCallback((next: ScanStep) => {
     setSteps((current) => (current.some((s) => s.step === next.step) ? current : [...current, next]));
@@ -46,6 +56,11 @@ const ReceiptScan: React.FC<Props> = ({ conversationId, members, currentUserId, 
     if (receiptId) return;
     expenseService.openReceipts(conversationId).then(setDrafts).catch(() => undefined);
   }, [conversationId, receiptId]);
+
+  useEffect(() => {
+    if (receiptId) return;
+    expenseService.aiSettings().then((s) => setUsage(s.usage)).catch(() => undefined); // the server still checks on upload
+  }, [receiptId]);
 
   useEffect(() => {
     const urls = files.map((f) => URL.createObjectURL(f));
@@ -99,11 +114,11 @@ const ReceiptScan: React.FC<Props> = ({ conversationId, members, currentUserId, 
       if (error) toast.error(`${f.name}: ${error}`);
       return !error;
     });
-    setFiles((current) => [...current, ...chosen].slice(0, MAX_PHOTOS));
+    setFiles((current) => [...current, ...chosen].slice(0, maxPhotos));
   };
 
   const start = async () => {
-    if (!files.length) return;
+    if (!files.length || outOfScans) return;
     setBusy('uploading');
     try {
       const uploaded = await Promise.all(files.map((f) => mediaService.upload(f)));
@@ -193,14 +208,85 @@ const ReceiptScan: React.FC<Props> = ({ conversationId, members, currentUserId, 
     );
   }
 
+  // Scans read earlier but not saved yet: they open without using a new scan
+  const draftList = drafts.length > 0 && (
+    <div className="space-y-2">
+      <p className="text-sm font-medium text-muted-700">Not finished yet</p>
+      {drafts.map((d) => (
+        <button
+          key={d.id}
+          type="button"
+          onClick={() => { currentId.current = d.id; setBusy('reading'); }}
+          className="w-full flex items-center gap-3 p-2 rounded-xl border border-muted-200 hover:bg-muted-50 text-left"
+        >
+          {d.images[0] && <img src={resolveMediaUrl(d.images[0])} alt="" className="w-10 h-12 rounded object-cover" />}
+          <span className="flex-1 min-w-0">
+            <span className="block text-sm font-medium truncate">{d.store_name || 'Receipt'}</span>
+            <span className="block text-xs text-muted-500">
+              {d.status === 'processing' ? 'Still reading…' : d.status === 'failed' ? 'Couldn’t read it' : 'Ready to review'} · {new Date(d.created_at).toLocaleString()}
+            </span>
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+
+  if (outOfScans && usage) {
+    const paused = usage.monthly_limit <= 0;
+    const offerPro = !usage.pro && !paused;
+    return (
+      <div className="space-y-5">
+        <div role="alert" className="rounded-xl border border-accent-200 bg-accent-50 px-4 py-4">
+          <p className="font-semibold text-muted-900">{paused ? 'Receipt scanning is paused' : 'No receipt scans left'}</p>
+          <p className="mt-1 text-sm text-muted-700">
+            {paused
+              ? 'Scanning is paused on your account. Questions? Write to support@shareeven.com. You can still add the expense manually.'
+              : `You've used all ${usage.monthly_limit} receipt scans for this month. They reset on the 1st.`
+                + (offerPro ? ' Upgrade to Pro for more scans, or add the expense manually.' : ' Until then, add the expense manually.')}
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {offerPro && (
+              <button type="button" onClick={() => { onClose(); navigate('/settings/plan'); }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary-600 hover:bg-primary-700 text-white font-semibold">
+                <Sparkles className="w-4 h-4" aria-hidden /> Upgrade to Pro
+              </button>
+            )}
+            <button type="button" onClick={onManual} className="px-4 py-2 rounded-lg bg-white border border-muted-300 hover:bg-muted-50 font-medium">
+              Add manually
+            </button>
+          </div>
+        </div>
+        {draftList}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
+      {cropping !== null && files[cropping] && (
+        <ImageCropper
+          file={files[cropping]}
+          onCancel={() => setCropping(null)}
+          onDone={(cropped) => {
+            setFiles((list) => list.map((f, n) => (n === cropping ? cropped : f)));
+            setCropping(null);
+          }}
+        />
+      )}
       {previews.length > 0 && (
         <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
           {previews.map((src, i) => (
             <div key={src} className="relative aspect-[3/4] rounded-xl overflow-hidden bg-muted-100">
               <img src={src} alt={`Receipt part ${i + 1}`} className="w-full h-full object-cover" />
               <span className="absolute bottom-1 left-1 px-1.5 rounded-md bg-black/60 text-white text-[11px]">{i + 1}</span>
+              <button
+                type="button"
+                aria-label={`Crop photo ${i + 1}`}
+                onClick={() => setCropping(i)}
+                className="absolute bottom-1 right-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-black/60 hover:bg-black/75 text-white text-[11px]"
+              >
+                <Crop className="w-3 h-3" aria-hidden /> Crop
+              </button>
               <button
                 type="button"
                 aria-label="Remove photo"
@@ -213,10 +299,10 @@ const ReceiptScan: React.FC<Props> = ({ conversationId, members, currentUserId, 
           ))}
         </div>
       )}
-      {files.length < MAX_PHOTOS && (
+      {files.length < maxPhotos && (
         <div>
           <p className="mb-2 text-sm font-medium text-muted-700">
-            {files.length ? `Add another part (${files.length} of ${MAX_PHOTOS})` : 'Add a photo of the bill'}
+            {files.length ? `Add another part (${files.length} of ${maxPhotos})` : 'Add a photo of the bill'}
           </p>
           <div className="grid grid-cols-2 gap-2.5">
             {[
@@ -261,7 +347,8 @@ const ReceiptScan: React.FC<Props> = ({ conversationId, members, currentUserId, 
           <li>Sharp, not blurry: hold still and let the camera focus</li>
           <li>Good light, no shadow or glare across the text</li>
           <li>The receipt flat, the whole width in the frame</li>
-          <li>Long receipt? Up to {MAX_PHOTOS} photos, top to bottom</li>
+          <li>Long receipt or several bills? Up to {MAX_PHOTOS} photos, top to bottom</li>
+          <li>Each photo uses one scan{scansLeft === null ? '' : ` (${scansLeft} left this month)`}</li>
         </ul>
         <p className="mt-1.5 text-muted-500">If a photo is too blurry to read, we’ll ask you for a new one.</p>
       </div>
@@ -278,30 +365,10 @@ const ReceiptScan: React.FC<Props> = ({ conversationId, members, currentUserId, 
         disabled={!files.length || busy !== 'idle'}
         className="w-full py-3 rounded-xl bg-primary-600 hover:bg-primary-700 text-white font-semibold disabled:opacity-50"
       >
-        {busy === 'uploading' ? 'Uploading…' : 'Read receipt'}
+        {busy === 'uploading' ? 'Uploading…' : files.length > 1 ? `Read receipt · uses ${files.length} scans` : 'Read receipt'}
       </button>
 
-      {drafts.length > 0 && (
-        <div className="space-y-2">
-          <p className="text-sm font-medium text-muted-700">Not finished yet</p>
-          {drafts.map((d) => (
-            <button
-              key={d.id}
-              type="button"
-              onClick={() => { currentId.current = d.id; setBusy('reading'); }}
-              className="w-full flex items-center gap-3 p-2 rounded-xl border border-muted-200 hover:bg-muted-50 text-left"
-            >
-              {d.images[0] && <img src={resolveMediaUrl(d.images[0])} alt="" className="w-10 h-12 rounded object-cover" />}
-              <span className="flex-1 min-w-0">
-                <span className="block text-sm font-medium truncate">{d.store_name || 'Receipt'}</span>
-                <span className="block text-xs text-muted-500">
-                  {d.status === 'processing' ? 'Still reading…' : d.status === 'failed' ? 'Couldn’t read it' : 'Ready to review'} · {new Date(d.created_at).toLocaleString()}
-                </span>
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
+      {draftList}
     </div>
   );
 };

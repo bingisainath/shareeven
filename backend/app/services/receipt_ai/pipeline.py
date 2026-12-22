@@ -106,10 +106,15 @@ def _month_start() -> datetime:
     return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
 
+def scans_for(receipt: Receipt) -> int:
+    """Each photo is a scan: a receipt in 3 photos uses 3. Reading it again costs nothing more."""
+    return max(1, len(receipt.image_urls or []))
+
+
 async def scans_used(db: AsyncSession, user_id: uuid.UUID) -> int:
-    """Scans on the app's key this calendar month (failed ones don't count)."""
+    """Scans on the app's key this calendar month, one per photo (failed ones don't count)."""
     return (await db.execute(
-        select(func.count()).select_from(Receipt).where(
+        select(func.coalesce(func.sum(func.greatest(func.cardinality(Receipt.image_urls), 1)), 0)).where(
             Receipt.uploaded_by == user_id,
             Receipt.key_source == "app",
             Receipt.status != "failed",
@@ -125,13 +130,26 @@ async def prepare_scan(db: AsyncSession, receipt: Receipt, user: User) -> str:
         raise ScanSetupError("That model's provider isn't supported", 503)
     key_source, api_key = await resolve_key(db, user, model.provider)
     if key_source == "app":
-        limit = (await person_scan_limit(db, user))["limit"]
+        allowed = await person_scan_limit(db, user)
+        limit = allowed["limit"]
         if limit <= 0:
             raise ScanSetupError("Receipt scanning is paused on your account. Questions? Write to support@shareeven.com", 429)
-        if await scans_used(db, user.id) >= limit:
+        used = await scans_used(db, user.id)
+        # A retry reads the same photos on a receipt that's already counted (unless it failed)
+        counted = receipt.key_source == "app" and receipt.status != "failed" and receipt.created_at >= _month_start()
+        needed = 0 if counted else scans_for(receipt)
+        more = "" if allowed["pro"] else " Upgrade to Pro for more scans, or"
+        if used >= limit:
             raise ScanSetupError(
-                f"You've used all {limit} receipt scans for this month. They reset on the 1st; "
-                "until then, add the expense manually", 429
+                f"You've used all {limit} receipt scans for this month. They reset on the 1st.{more} "
+                f"{'a' if more else 'A'}dd the expense manually until then", 429
+            )
+        if used + needed > limit:
+            left = limit - used
+            raise ScanSetupError(
+                f"Each photo uses a scan: these {needed} photos need {needed}, and you have {left} left this month. "
+                f"Use {left} photo{'' if left == 1 else 's'} or fewer, or add the expense manually"
+                f"{'' if allowed['pro'] else '. Upgrade to Pro for more scans'}", 429
             )
     receipt.provider = model.provider
     receipt.model = model.model_id
@@ -187,6 +205,28 @@ def adds_up(data: ReceiptExtraction) -> bool:
         return _computed_total(data) == _amount(data.total)
     except InvalidOperation:
         return False
+
+
+def with_combined_total(data: ReceiptExtraction) -> ReceiptExtraction:
+    """
+    Separate receipts scanned together (two bills from one evening): the model lists each printed
+    total and we add them up, so the lines can match the total. Models are told never to calculate.
+    """
+    if len(data.receipt_totals) < 2 or adds_up(data):
+        return data  # one receipt, or a long one whose own total already matches (a subtotal mistaken for a total)
+    try:
+        total = sum((_amount(t) for t in data.receipt_totals), Decimal(0))
+    except InvalidOperation:
+        return data
+    return data.model_copy(update={
+        "total": str(total),
+        "subtotal": None,
+        "warnings": [*data.warnings, f"Read {len(data.receipt_totals)} separate receipts; the total is theirs added up"],
+    })
+
+
+def tidy(data: ReceiptExtraction) -> ReceiptExtraction:
+    return without_summary_lines(with_combined_total(data))
 
 
 SUMMARY_LABEL = re.compile(r"\b(promotions?|savings|you saved)\b", re.IGNORECASE)
@@ -362,12 +402,12 @@ async def read_receipt(receipt: Receipt, extractor: ReceiptExtractor, photos: li
         await step("photo")
         images = await asyncio.to_thread(lambda: [prepare(p) for p in photos])
         result = await extractor.extract(images, receipt.note, receipt.model, api_key, **({"hints": hints} if hints else {}))
-        result.data = without_summary_lines(result.data)
+        result.data = tidy(result.data)
         return result
 
     pages, cheap, notes = await _read_with_ocr(receipt, extractor, photos, api_key, step, hints)
     if cheap is not None:
-        cheap.data = without_summary_lines(cheap.data)
+        cheap.data = tidy(cheap.data)
         if adds_up(cheap.data):
             cheap.usage = _combined_usage("ocr", notes, cheap)
             cheap.pages = pages
@@ -381,7 +421,7 @@ async def read_receipt(receipt: Receipt, extractor: ReceiptExtractor, photos: li
     images = await asyncio.to_thread(lambda: [prepare(p) for p in photos])
     try:
         result = await extractor.extract(images, receipt.note, receipt.model, api_key, **({"hints": hints} if hints else {}))
-        result.data = without_summary_lines(result.data)
+        result.data = tidy(result.data)
     except Exception as e:
         if cheap is None:
             raise
