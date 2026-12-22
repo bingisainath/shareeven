@@ -21,6 +21,7 @@ class MainApplication : Application(), ReactApplication {
           // add(MyReactNativePackage())
           add(NotificationsPackage()) // clears read chats from the notification shade
           add(SharePackage()) // "Share to ShareEven" from other apps
+          add(AppUpdatePackage()) // Google Play in-app updates
         },
     )
   }
@@ -31,12 +32,18 @@ class MainApplication : Application(), ReactApplication {
     createNotificationChannels()
   }
 
-  /** The server sends chat notifications to the "messages" channel (backend/app/services/push.py). */
+  /**
+   * The server sends chat notifications to the "messages" channel (backend/app/services/push.py) and
+   * reminders to update the app to "updates" (backend/app/services/app_release.py).
+   */
   private fun createNotificationChannels() {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-    val channel = NotificationChannel("messages", "Messages", NotificationManager.IMPORTANCE_HIGH).apply {
+    val messages = NotificationChannel("messages", "Messages", NotificationManager.IMPORTANCE_HIGH).apply {
       description = "New messages in your chats"
     }
-    getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    val updates = NotificationChannel("updates", "App updates", NotificationManager.IMPORTANCE_DEFAULT).apply {
+      description = "When a new version of ShareEven is ready"
+    }
+    getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(messages, updates))
   }
 }

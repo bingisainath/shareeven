@@ -88,8 +88,8 @@ android {
         applicationId "com.shareeven.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 13
-        versionName "0.9.11-beta"
+        versionCode 14
+        versionName "0.9.12-beta"
     }
     // Release builds for Google Play are signed with the upload key. Its path and passwords live in
     // ~/.gradle/gradle.properties (SHAREEVEN_UPLOAD_*), never in the repo.
@@ -137,6 +137,8 @@ android {
 dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
+    // Google Play in-app updates (AppUpdateModule.kt)
+    implementation("com.google.android.play:app-update:2.1.0")
 
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")

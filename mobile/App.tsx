@@ -6,7 +6,8 @@ import React, { useEffect } from 'react';
 import { StatusBar, View } from 'react-native';
 import { recordRootHeight } from './src/hooks/useKeyboardOffset';
 import { NavigationContainer, DefaultTheme, createNavigationContainerRef } from '@react-navigation/native';
-import { onNotificationTap } from './src/notifications/push';
+import { handlePushesInForeground, onNotificationTap } from './src/notifications/push';
+import { showMessageNotification } from './src/notifications/messageNotification';
 import type { AppStackParams } from './src/navigation/types';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import RootNavigator from './src/navigation/RootNavigator';
@@ -16,6 +17,9 @@ import IncomingShare from './src/share/IncomingShare';
 import ErrorBoundary from './src/components/common/ErrorBoundary';
 import { pruneCaches } from './src/crypto/media';
 import { useAuth } from './src/store/auth';
+import UpdateRequired from './src/update/UpdateRequired';
+import { watchForUpdates } from './src/update/appUpdate';
+import { onScreen, useChat } from './src/store/chat';
 import { colors } from './src/theme';
 
 const theme = {
@@ -30,6 +34,7 @@ export default function App() {
   const status = useAuth((s) => s.status);
   useEffect(() => { restore(); }, [restore]);
   useEffect(() => { pruneCaches().catch(() => undefined); }, []); // old decrypted media and shared-in copies
+  useEffect(() => watchForUpdates(), []); // a newer version on Google Play, or this one too old to use
 
   // Tapping a notification opens that chat (or Notices) (once signed in and navigation is ready)
   useEffect(() => {
@@ -39,6 +44,12 @@ export default function App() {
       (conversationId) => when(() => navigationRef.navigate('Chat', { conversationId })),
       () => when(() => navigationRef.navigate('Notices')),
     );
+  }, [status]);
+
+  // Messages that come while the app is open: notify, unless that chat is on screen
+  useEffect(() => {
+    if (status !== 'signedIn') return;
+    return handlePushesInForeground(showMessageNotification, (id) => onScreen() && useChat.getState().activeId === id);
   }, [status]);
   return (
     <SafeAreaProvider>
@@ -56,6 +67,8 @@ export default function App() {
         <DownloadsBar />
       </View>
       <DialogHost />
+      {/* Older than the server's minimum: only updating is possible */}
+      <UpdateRequired />
     </SafeAreaProvider>
   );
 }
