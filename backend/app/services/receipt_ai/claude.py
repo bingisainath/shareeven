@@ -5,6 +5,7 @@ import logging
 import anthropic
 
 from app.config.settings import settings
+from app.services import ai_keys
 from app.services.receipt_ai.base import ExtractionError, ExtractionResult, ReceiptExtractor
 from app.services.receipt_ai.prompt import OCR_NOTES, SYSTEM_PROMPT, ocr_user_text, user_text
 from app.services.receipt_ai.schema import ReceiptExtraction
@@ -30,9 +31,9 @@ def is_workspace_error(error: anthropic.APIStatusError) -> bool:
 
 
 def make_client(api_key: str, **options) -> anthropic.AsyncAnthropic:
-    """The workspace header goes only with the server's own key, never with someone's personal key."""
+    """The workspace header goes only with the server's .env key (a key set in the admin console belongs to its own workspace)."""
     headers = {}
-    if settings.ANTHROPIC_WORKSPACE_ID and api_key == settings.ANTHROPIC_API_KEY:
+    if settings.ANTHROPIC_WORKSPACE_ID and ai_keys.is_server_key(api_key):
         headers["anthropic-workspace-id"] = settings.ANTHROPIC_WORKSPACE_ID
     return anthropic.AsyncAnthropic(api_key=api_key, default_headers=headers or None, **options)
 

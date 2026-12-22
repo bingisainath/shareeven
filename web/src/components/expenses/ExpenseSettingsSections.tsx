@@ -7,6 +7,7 @@ import { toast } from 'react-toastify';
 import { expenseService } from '../../services/expense.service';
 import type { AdminAI, AIModelOption, SplitRules, StoreDiscount } from '../../services/expense.service';
 import { parseApiError } from '../../utils/apiError';
+import AdminAIKeys from '../admin/AdminAIKeys';
 import { firstName, PersonToggle, Switch, useChatMoney } from './shared';
 import { RECEIPT_CATEGORIES, categoryLabel } from '../../utils/receiptCategories';
 
@@ -123,11 +124,9 @@ export const AdminAISettings: React.FC = () => {
         <p className="text-sm text-muted-500">
           The default model reads every receipt, on the app’s key. People can’t pick a model or add their own keys.
         </p>
-        <p className="text-sm text-muted-500">
-          Server keys: Claude {data.app_keys.anthropic ? 'set' : 'not set'} · OpenAI {data.app_keys.openai ? 'set' : 'not set'}.
-          Keys are set in the server’s environment, never here.
-        </p>
       </div>
+
+      <AdminAIKeys data={data} onChange={setData} />
 
       <form
         className="flex items-center gap-2"

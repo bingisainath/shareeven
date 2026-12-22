@@ -28,7 +28,7 @@ from app.models.ai import AIModel, AppSetting
 from app.models.expense import ConversationSettings
 from app.models.receipt import ItemPreference, Receipt, ReceiptAdjustment, ReceiptItem, StoreDiscountRule
 from app.models.user import User
-from app.services import billing, media_storage, payments
+from app.services import ai_keys, billing, media_storage, payments
 from app.services.money import MoneyError, allocate, format_minor, is_supported, parse_decimal, to_minor
 from app.services.receipt_ai import learning, ocr
 from app.services.receipt_ai.base import ExtractionError, ExtractionResult, ReceiptExtractor
@@ -68,8 +68,8 @@ async def resolve_model(db: AsyncSession, conversation_id: uuid.UUID, user: User
 
 
 async def resolve_key(db: AsyncSession, user: User, provider: str) -> tuple[str, str]:
-    """(key_source, api_key): always the app's key."""
-    app_key = settings.ANTHROPIC_API_KEY if provider == "anthropic" else settings.OPENAI_API_KEY
+    """(key_source, api_key): always the app's key (Admin → Receipt AI, else the server's .env)."""
+    app_key = await ai_keys.app_key(db, provider)
     if app_key:
         return "app", app_key
     raise ScanSetupError(f"{PROVIDER_NAMES.get(provider, provider)} scanning isn't set up on this server", 503)

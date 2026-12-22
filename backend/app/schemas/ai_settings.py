@@ -28,5 +28,17 @@ class ModelRequest(BaseModel):
     sort_order: int = 0
 
 
+class AIKeyRequest(BaseModel):
+    # Checked by hand (app/services/ai_keys.py) so a rejected key never appears in an error message
+    key: str = Field(..., max_length=400)
+    current_password: str = Field(..., max_length=200)  # asked again: a stolen session alone can't swap the key
+    reason: str = Field(..., min_length=3, max_length=500)
+
+
+class AIKeyRemoveRequest(BaseModel):
+    current_password: str = Field(..., max_length=200)
+    reason: str = Field(..., min_length=3, max_length=500)
+
+
 class ScanLimitRequest(BaseModel):
     receipt_scans_per_month: int = Field(..., ge=0, le=100000)

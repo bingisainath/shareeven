@@ -23,10 +23,13 @@ from app.db.session import get_db
 from app.models.ai import AIModel, AppSetting
 from app.models.receipt import StoreDiscountRule
 from app.models.user import User
+from app.core import rate_limit as rl
+from app.core.security import verify_password
 from app.services import admin as admin_service
+from app.services import ai_keys
 from app.services.receipt_ai import pipeline
 from app.schemas.ai_settings import (
-    StoreDiscountRequest, ModelRequest, ScanLimitRequest,
+    StoreDiscountRequest, ModelRequest, ScanLimitRequest, AIKeyRequest, AIKeyRemoveRequest,
 )
 
 logger = logging.getLogger(__name__)
@@ -36,10 +39,6 @@ router = APIRouter(tags=["AI settings"])
 
 def _ok(data, message: str = "OK") -> dict:
     return {"success": True, "message": message, "data": data}
-
-
-def _app_has_key(provider: str) -> bool:
-    return bool(settings.ANTHROPIC_API_KEY if provider == "anthropic" else settings.OPENAI_API_KEY)
 
 
 def _serialize_model(model: AIModel) -> dict:
@@ -56,10 +55,12 @@ def _serialize_model(model: AIModel) -> dict:
 @router.get("/ai/settings")
 async def get_ai_settings(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """How many receipt scans this person used this month, out of how many. ShareEven picks the model."""
+    limit = await pipeline.person_scan_limit(db, current_user)
     return _ok({
         "usage": {
             "scans_this_month": await pipeline.scans_used(db, current_user.id),
-            "monthly_limit": (await pipeline.person_scan_limit(db, current_user))["limit"],
+            "monthly_limit": limit["limit"],
+            "pro": limit["pro"],  # the apps suggest Pro when a Free person runs out
         },
     })
 
@@ -157,10 +158,12 @@ def _require_app_admin(user: User) -> None:
 
 async def _admin_payload(db: AsyncSession) -> dict:
     models = (await db.execute(select(AIModel).order_by(AIModel.sort_order, AIModel.id))).scalars().all()
+    keys = await ai_keys.status(db)  # where each key comes from, never the key
     return {
         "models": [{**_serialize_model(m), "enabled": m.enabled, "sort_order": m.sort_order} for m in models],
         "receipt_scans_per_month": await pipeline.scan_limit(db),
-        "app_keys": {"anthropic": _app_has_key("anthropic"), "openai": _app_has_key("openai")},
+        "app_keys": {provider: k["source"] is not None for provider, k in keys.items()},
+        "keys": keys,
     }
 
 
@@ -213,6 +216,61 @@ async def admin_update_model(
     await db.commit()
     logger.info("App admin %s updated model %s", current_user.id, model_id)
     return _ok(await _admin_payload(db), "Model saved")
+
+
+KEY_CHANGES_PER_ADMIN = rl.Limit("ai-key-admin", 10, rl.HOUR, "Too many key changes. Try again in {wait}.")
+
+
+def _confirm_password(user: User, password: str) -> None:
+    if not verify_password(password, user.hashed_password):
+        raise HTTPException(status_code=403, detail="Your password isn't right")
+
+
+@router.put("/admin/ai/keys/{provider}")
+async def admin_set_key(
+    provider: str,
+    body: AIKeyRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Replace the app's key for a provider. Checked with the provider first, stored encrypted, never
+    sent back (the response and the admin log only show "…abcd"). Scans use it straight away.
+    """
+    _require_app_admin(current_user)
+    if provider not in ai_keys.PROVIDERS:
+        raise HTTPException(status_code=404, detail="Unknown provider")
+    await rl.enforce((KEY_CHANGES_PER_ADMIN, str(current_user.id)))
+    _confirm_password(current_user, body.current_password)
+    try:
+        masked = await ai_keys.save(db, provider, body.key)
+    except ai_keys.KeyProblem as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    await admin_service.log(db, current_user, "ai_key_set", None, body.reason.strip(), provider=provider, key=masked)
+    await db.commit()
+    logger.info("App admin %s set the %s key (%s)", current_user.id, provider, masked)
+    return _ok(await _admin_payload(db), "Key saved. Scans use it from now on")
+
+
+@router.post("/admin/ai/keys/{provider}/remove")
+async def admin_remove_key(
+    provider: str,
+    body: AIKeyRemoveRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Forget the console key: scans go back to the server's .env key (if it has one)."""
+    _require_app_admin(current_user)
+    if provider not in ai_keys.PROVIDERS:
+        raise HTTPException(status_code=404, detail="Unknown provider")
+    await rl.enforce((KEY_CHANGES_PER_ADMIN, str(current_user.id)))
+    _confirm_password(current_user, body.current_password)
+    if not await ai_keys.remove(db, provider):
+        raise HTTPException(status_code=404, detail="There's no key saved here")
+    await admin_service.log(db, current_user, "ai_key_removed", None, body.reason.strip(), provider=provider)
+    await db.commit()
+    logger.info("App admin %s removed the %s console key", current_user.id, provider)
+    return _ok(await _admin_payload(db), "Key removed. Scans use the server's key")
 
 
 @router.put("/admin/ai/scan-limit")
