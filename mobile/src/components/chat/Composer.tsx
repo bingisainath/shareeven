@@ -7,7 +7,7 @@ import { Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text
 import { Asset, launchCamera, launchImageLibrary } from 'react-native-image-picker';
 import { cameraAllowed } from '../../utils/camera';
 import { keepLocalCopy, pick, types } from '@react-native-documents/picker';
-import { Camera, FileText, Image as ImageIcon, Mic, Paperclip, Play, SendHorizontal, Trash2, X } from 'lucide-react-native';
+import { Camera, FileText, Image as ImageIcon, Mic, Paperclip, Play, ReceiptText, SendHorizontal, Trash2, X } from 'lucide-react-native';
 import { ALLOWED, fileProblem, kindOf, UploadQuality } from '../../api/media';
 import type { Attachment } from '../../store/chat';
 import { useVoiceRecorder } from '../../hooks/useVoiceRecorder';
@@ -31,6 +31,7 @@ interface Props {
   onSendText: () => void;
   onSendAttachments: (attachments: Attachment[]) => void;
   onSendVoice: (attachment: Attachment) => void;
+  onScanReceipt?: () => void; // shown in the attach menu when the chat can take expenses
 }
 
 let counter = 0;
@@ -56,7 +57,7 @@ const fromAsset = (asset: Asset, hd: boolean): Draft | null => {
   };
 };
 
-const Composer: React.FC<Props> = ({ text, onChangeText, editing, onSendText, onSendAttachments, onSendVoice }) => {
+const Composer: React.FC<Props> = ({ text, onChangeText, editing, onSendText, onSendAttachments, onSendVoice, onScanReceipt }) => {
   const [menu, setMenu] = useState(false);
   const [hd, setHd] = useState(false);
   const [drafts, setDrafts] = useState<Draft[]>([]);
@@ -277,6 +278,9 @@ const Composer: React.FC<Props> = ({ text, onChangeText, editing, onSendText, on
             <MenuRow icon={Camera} title="Camera" hint="Take a photo or video" onPress={openCamera} />
             <MenuRow icon={ImageIcon} title="Photos & videos" hint={`Up to ${MAX} at once`} onPress={() => pickMedia('library')} />
             <MenuRow icon={FileText} title="Document" hint="Any file up to 150 MB, or an image at full quality" onPress={pickDocuments} />
+            {onScanReceipt && (
+              <MenuRow icon={ReceiptText} title="Scan receipt" hint="Split a bill item by item" onPress={() => { setMenu(false); onScanReceipt(); }} />
+            )}
             <View style={styles.hdRow}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.menuTitle}>HD quality</Text>

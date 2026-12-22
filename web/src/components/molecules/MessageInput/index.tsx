@@ -44,6 +44,7 @@ interface MessageInputProps {
   showEmoji?: boolean;
   showExpense?: boolean; // For adding expense from chat
   onExpense?: () => void;
+  onScanReceipt?: () => void; // "Scan receipt" in the paperclip menu
   className?: string;
   replyingTo?: { senderName?: string | null; text: string } | null;
   onCancelReply?: () => void;
@@ -59,6 +60,7 @@ const MessageInput: React.FC<MessageInputProps> = ({
   placeholder = 'Type a message...',
   onSend,
   onSendVoice,
+  onScanReceipt,
   onTyping,
   disabled: offline = false,
   messagesDisabled = false,
@@ -417,6 +419,12 @@ const MessageInput: React.FC<MessageInputProps> = ({
                     <FileText className="w-5 h-5 text-primary-700" strokeWidth={1.75} />
                     <span><span className="block text-muted-900">Document</span><span className="block text-xs text-muted-500">Any file up to 150 MB, as is</span></span>
                   </button>
+                  {onScanReceipt && (
+                    <button type="button" role="menuitem" onClick={() => { setShowAttachMenu(false); onScanReceipt(); }} className="w-full flex items-center gap-3 px-3 py-2.5 text-sm text-left hover:bg-muted-50">
+                      <ReceiptText className="w-5 h-5 text-primary-700" strokeWidth={1.75} />
+                      <span><span className="block text-muted-900">Scan receipt</span><span className="block text-xs text-muted-500">Split a bill item by item</span></span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>

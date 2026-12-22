@@ -43,6 +43,10 @@ class ReceiptExtraction(BaseModel):
     total: str | None = Field(description="The final amount paid, as printed")
     payment_method: str | None
     warnings: list[str] = Field(description="Anything unclear: torn, blurry, cut off, handwritten changes")
+    receipt_totals: list[str] = Field(
+        default_factory=list,
+        description="Only when the photos show two or more separate receipts: each one's printed total, in order; empty for one receipt",
+    )
     leave_out_items: list[int] = Field(
         default_factory=list,
         description="0-based indexes into items the uploader's note asks to leave out of the split (e.g. 'remove the Pringles'); empty if none",

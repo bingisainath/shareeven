@@ -47,6 +47,7 @@ const ACTION_LABELS: Record<string, string> = {
   ai_model_added: 'Added AI model', ai_model_changed: 'Changed AI model', scan_limit_changed: 'Changed the app scan limit',
   scan_limit_set: 'Set scan limit', extra_scans: 'Gave extra scans', plan_changed: 'Changed the Pro plan',
   pro_granted: 'Gave Pro', pro_ended: 'Ended Pro',
+  ai_key_set: 'Set an AI key', ai_key_removed: 'Removed an AI key',
   app_release_changed: 'Changed the Android versions', update_reminder: 'Sent an update reminder',
 };
 

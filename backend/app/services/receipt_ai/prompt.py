@@ -18,6 +18,7 @@ How to read:
 - Deposit return schemes and bags are items with the matching flag.
 - Voided or cancelled lines: include them, flagged "voided".
 - total is the amount actually paid. Do not compute it.
+- Several photos can be parts of one long receipt, or two or more separate receipts (each with its own header and its own total). For separate receipts, transcribe every item of every receipt into the one items list, in order, put each receipt's printed total in receipt_totals in the same order, and set total to the last receipt's total: the app adds them up. A bill-wide discount or charge printed on one of them applies only to that receipt's items: list them in applies_to_items. For one receipt, leave receipt_totals empty. Two photos of the same receipt (same header, same items, same total) are one receipt: transcribe it once. A subtotal or a running total on one photo of a long receipt is not a receipt total. If the receipts are in different currencies, add a warning saying so.
 - Summary lines that repeat savings already listed ("Total savings", "You saved", "Clubcard savings", "Lidl Plus savings", "Promotions total") are NOT adjustments: skip them, or the discount counts twice. Also skip subtotals, payment, change, card, points and loyalty-balance lines.
 - A savings breakdown under the subtotal can mix both kinds: a line whose amount equals the item discounts you already listed is a summary (skip it); any other line in it is a real discount printed only there (include it as a bill-wide adjustment). The subtotal minus the real discounts must give the total.
 - Prices may use a comma as the decimal separator ("1,29"): report them with a dot ("1.29").
@@ -43,7 +44,7 @@ def _context(note: str | None, hints: str | None) -> str:
 
 
 def user_text(note: str | None, image_count: int, hints: str | None = None) -> str:
-    text = "Transcribe this receipt." if image_count == 1 else f"These {image_count} photos are parts of one receipt, in order. Transcribe it once."
+    text = "Transcribe this receipt." if image_count == 1 else f"These {image_count} photos are parts of one receipt, or separate receipts, in order. Transcribe each receipt once."
     return text + _context(note, hints)
 
 
@@ -65,7 +66,7 @@ def ocr_user_text(pages: list[str], note: str | None, hints: str | None = None) 
     if len(pages) == 1:
         text = "Transcribe this receipt. OCR text:\n\n" + pages[0]
     else:
-        text = f"These {len(pages)} photos are parts of one receipt, in order. Transcribe it once. OCR text:"
+        text = f"These {len(pages)} photos are parts of one receipt, or separate receipts, in order. Transcribe each receipt once. OCR text:"
         for number, page in enumerate(pages, 1):
             text += f"\n\n--- Photo {number} ---\n{page}"
     return text + _context(note, hints)

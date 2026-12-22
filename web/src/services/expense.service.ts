@@ -276,7 +276,7 @@ export interface AIModelOption {
 
 /** Receipt scans this month; ShareEven picks the model (admin console), people don't. */
 export interface AISettings {
-  usage: { scans_this_month: number; monthly_limit: number };
+  usage: { scans_this_month: number; monthly_limit: number; pro: boolean };
 }
 
 export interface StoreDiscount {
@@ -288,10 +288,18 @@ export interface StoreDiscount {
   active: boolean;
 }
 
+/** Where a provider's key comes from (Admin → Receipt AI); the key itself is never sent. */
+export interface AIKeyStatus {
+  source: 'console' | 'server' | null;
+  console_key: { masked: string | null; set_at: string | null; readable: boolean } | null;
+  server_key: boolean;
+}
+
 export interface AdminAI {
   models: AIModelOption[];
   receipt_scans_per_month: number;
   app_keys: { anthropic: boolean; openai: boolean };
+  keys: { anthropic: AIKeyStatus; openai: AIKeyStatus };
 }
 
 const data = <T>(promise: Promise<{ data: { data: T } }>) => promise.then(r => r.data.data);
@@ -373,6 +381,10 @@ export const expenseService = {
   admin: () => data<AdminAI>(api.get(`${V1}/admin/ai`)),
   adminSaveModel: (body: Omit<AIModelOption, 'id' | 'available'>, id?: number) =>
     data<AdminAI>(id ? api.put(`${V1}/admin/ai/models/${id}`, body) : api.post(`${V1}/admin/ai/models`, body)),
+  adminSetKey: (provider: 'anthropic' | 'openai', key: string, current_password: string, reason: string) =>
+    data<AdminAI>(api.put(`${V1}/admin/ai/keys/${provider}`, { key, current_password, reason })),
+  adminRemoveKey: (provider: 'anthropic' | 'openai', current_password: string, reason: string) =>
+    data<AdminAI>(api.post(`${V1}/admin/ai/keys/${provider}/remove`, { current_password, reason })),
   adminScanLimit: (receipt_scans_per_month: number) => data<AdminAI>(api.put(`${V1}/admin/ai/scan-limit`, { receipt_scans_per_month })),
 };
 
