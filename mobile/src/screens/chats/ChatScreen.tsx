@@ -468,6 +468,7 @@ const ChatScreen: React.FC<NativeStackScreenProps<AppStackParams, 'Chat'>> = ({ 
             setReplyTo(null);
           }}
           onSendVoice={(a) => { sendMedia(conversationId, a, { id: me.id, username: me.username }, replyTo); setReplyTo(null); }}
+          onScanReceipt={conversation?.deletedAt ? undefined : () => navigation.navigate('ScanReceipt', { conversationId })}
         />
         )}
       </View>

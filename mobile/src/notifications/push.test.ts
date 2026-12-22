@@ -11,10 +11,12 @@ jest.mock('@react-native-firebase/messaging', () => ({
   requestPermission: async () => 1,
   getInitialNotification: async () => null,
   onNotificationOpenedApp: () => () => undefined,
+  onMessage: (_m: unknown, listener: (message: unknown) => Promise<void>) => { foreground = listener; return () => undefined; },
 }));
+let foreground: ((message: unknown) => Promise<void>) | null = null;
 
 import { PermissionsAndroid, Platform } from 'react-native';
-import { enablePush } from './push';
+import { enablePush, handlePushesInForeground } from './push';
 
 beforeEach(() => {
   posts.length = 0;
@@ -43,4 +45,14 @@ test('after sign-in it asks, then registers', async () => {
   await enablePush();
   expect(PermissionsAndroid.request).toHaveBeenCalled();
   expect(posts).toHaveLength(1);
+});
+
+test('with the app open, a chat message is shown unless that chat is on screen', async () => {
+  const show = jest.fn(async () => undefined);
+  handlePushesInForeground(show, (id) => id === 'open-chat');
+  await foreground!({ data: { type: 'message', conversationId: 'other-chat' } });
+  await foreground!({ data: { type: 'message', conversationId: 'open-chat' } });
+  await foreground!({ data: { type: 'notice' } });
+  expect(show).toHaveBeenCalledTimes(1);
+  expect(show).toHaveBeenCalledWith({ type: 'message', conversationId: 'other-chat' });
 });

@@ -185,7 +185,7 @@ async def test_ai_settings_show_only_usage(client, make_user):
     """ShareEven picks the model; people can't choose one or add their own keys."""
     user = await make_user()
     data = (await client.get("/api/v1/ai/settings", headers=user.headers)).json()["data"]
-    assert data == {"usage": {"scans_this_month": 0, "monthly_limit": data["usage"]["monthly_limit"]}}
+    assert data == {"usage": {"scans_this_month": 0, "monthly_limit": data["usage"]["monthly_limit"], "pro": False}}
     assert (await client.put("/api/v1/ai/settings", json={"preferred_model_id": 2}, headers=user.headers)).status_code == 405
     assert (await client.put("/api/v1/ai/keys/anthropic", json={"api_key": "sk-ant-" + "x" * 40}, headers=user.headers)).status_code == 404
 

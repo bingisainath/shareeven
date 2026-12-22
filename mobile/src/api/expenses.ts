@@ -280,7 +280,7 @@ export interface AIModelOption {
 
 /** Receipt scans this month; ShareEven picks the model, people don't. */
 export interface AISettings {
-  usage: { scans_this_month: number; monthly_limit: number };
+  usage: { scans_this_month: number; monthly_limit: number; pro: boolean };
 }
 
 export interface StoreDiscount {

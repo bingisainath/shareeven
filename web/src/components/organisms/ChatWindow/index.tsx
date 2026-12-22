@@ -771,6 +771,7 @@ const ChatWindow: React.FC<ChatWindowProps> = ({
           messagesDisabled={encryption.state === 'not-encrypted'}
           showExpense
           onExpense={() => setAddingExpense(true)}
+          onScanReceipt={() => setAddingExpense(true)}
         />
       </div>
       )}
@@ -793,6 +794,7 @@ const ChatWindow: React.FC<ChatWindowProps> = ({
           conversationId={conversationId}
           currentUserId={currentUserId}
           receiptId={openReceiptId || undefined}
+          initialTab="scan"
           onClose={() => { setAddingExpense(false); if (openReceiptId) closeExpenseView(); }}
         />
       )}
