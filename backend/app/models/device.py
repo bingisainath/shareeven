@@ -23,5 +23,7 @@ class DeviceToken(Base):
     platform: Mapped[str] = mapped_column(String(10))  # android | ios
     # The app shows chat notifications itself (it decrypts the message first): gets data-only pushes
     renders_messages: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # The app's versionCode (Android); None: an app from before versions were sent, so out of date
+    app_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

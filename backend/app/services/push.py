@@ -86,6 +86,41 @@ async def send_to_users(
     )).all()
     if not rows:
         return 0
+    messages = []
+    for token, renders in rows:
+        if app_renders and renders:
+            messages.append({
+                "token": token,
+                "data": {**data, "title": title[:100], "body": body[:240]},
+                "android": {"priority": "high"},
+            })
+        else:
+            messages.append({
+                "token": token,
+                "notification": {"title": title[:100], "body": body[:240]},
+                "data": data,
+                "android": {"priority": "high", "notification": {"channel_id": "messages", "tag": data.get("conversationId", "")}},
+                "apns": {"payload": {"aps": {"sound": "default", "thread-id": data.get("conversationId", "")}}},
+            })
+    return await _send(db, messages)
+
+
+async def send_to_tokens(db: AsyncSession, tokens: list[str], title: str, body: str, data: dict[str, str], channel: str) -> int:
+    """
+    A notification Android draws itself (not a data-only push), to these phones only: reaches apps of
+    any version, even ones that don't know `data["type"]`. Returns how many were accepted.
+    """
+    if not enabled() or not tokens:
+        return 0
+    return await _send(db, [{
+        "token": token,
+        "notification": {"title": title[:100], "body": body[:240]},
+        "data": data,
+        "android": {"priority": "high", "notification": {"channel_id": channel}},
+    } for token in tokens])
+
+
+async def _send(db: AsyncSession, messages: list[dict]) -> int:
     account = _service_account()
     url = f"https://fcm.googleapis.com/v1/projects/{account['project_id']}/messages:send"
     sent, gone = 0, []
@@ -95,21 +130,8 @@ async def send_to_users(
         except Exception:
             logger.exception("Couldn't get a Firebase access token")
             return 0
-        for token, renders in rows:
-            if app_renders and renders:
-                message = {
-                    "token": token,
-                    "data": {**data, "title": title[:100], "body": body[:240]},
-                    "android": {"priority": "high"},
-                }
-            else:
-                message = {
-                    "token": token,
-                    "notification": {"title": title[:100], "body": body[:240]},
-                    "data": data,
-                    "android": {"priority": "high", "notification": {"channel_id": "messages", "tag": data.get("conversationId", "")}},
-                    "apns": {"payload": {"aps": {"sound": "default", "thread-id": data.get("conversationId", "")}}},
-                }
+        for message in messages:
+            token = message["token"]
             try:
                 r = await client.post(url, json={"message": message}, headers=auth)
             except httpx.HTTPError:

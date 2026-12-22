@@ -19,6 +19,7 @@ from app.api.v1.e2e_keys import router as e2e_keys_router
 from app.api.v1.e2e_v2 import router as e2e_v2_router
 from app.api.v1.e2e_backup import router as e2e_backup_router
 from app.api.v1.billing import router as billing_router
+from app.api.v1.app_info import router as app_info_router
 
 api_router = APIRouter()
 
@@ -73,3 +74,6 @@ api_router.include_router(support_router)
 
 # ShareEven Pro: prices and features for the Plan page
 api_router.include_router(billing_router)
+
+# Latest and minimum Android app versions (update prompts)
+api_router.include_router(app_info_router)

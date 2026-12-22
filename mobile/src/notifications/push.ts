@@ -13,6 +13,7 @@ import {
   getMessaging,
   getToken,
   hasPermission,
+  onMessage,
   onNotificationOpenedApp,
   onTokenRefresh,
   requestPermission,
@@ -20,6 +21,7 @@ import {
 } from '@react-native-firebase/messaging';
 import type { RemoteMessage } from '@react-native-firebase/messaging';
 import { api } from '../api/client';
+import { appVersionCode, openStore } from '../update/appUpdate';
 
 let currentToken: string | null = null;
 let stopTokenRefresh: (() => void) | null = null;
@@ -49,6 +51,8 @@ async function register(token: string) {
     platform: Platform.OS === 'ios' ? 'ios' : 'android',
     // This app decrypts chat messages and shows their notifications itself (src/notifications/messageNotification.ts)
     renders_messages: Platform.OS === 'android' && !!shade?.showMessage,
+    // For update reminders (backend/app/services/app_release.py)
+    ...(appVersionCode() ? { app_version: appVersionCode() } : {}),
   });
 }
 
@@ -60,6 +64,24 @@ export function handlePushesInBackground(show: (data: NonNullable<RemoteMessage[
   if (!configured()) return;
   setBackgroundMessageHandler(getMessaging(), async (message) => {
     if (message.data?.type === 'message') await show(message.data);
+  });
+}
+
+/**
+ * While the app is open, Firebase hands pushes to the app instead of the background handler, so
+ * nothing showed. Chat pushes are shown the same way here, except for the chat being looked at
+ * (`viewing(conversationId)`). Returns a function that stops listening.
+ */
+export function handlePushesInForeground(
+  show: (data: NonNullable<RemoteMessage['data']>) => Promise<void>,
+  viewing: (conversationId: string) => boolean,
+): () => void {
+  if (!configured()) return () => undefined;
+  return onMessage(getMessaging(), async (message) => {
+    const data = message.data;
+    if (data?.type !== 'message' || typeof data.conversationId !== 'string') return;
+    if (viewing(data.conversationId)) return;
+    await show(data).catch(() => undefined);
   });
 }
 
@@ -128,6 +150,10 @@ export function onNotificationTap(open: (conversationId: string) => void, openNo
   const handle = (message: RemoteMessage | null) => {
     if (message?.data?.type === 'notice') {
       openNotices?.();
+      return;
+    }
+    if (message?.data?.type === 'app_update') {
+      openStore();
       return;
     }
     const conversationId = message?.data?.conversationId;

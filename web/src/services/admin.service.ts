@@ -87,6 +87,17 @@ export interface PaymentView {
 
 export type AccountFilter = 'all' | 'suspended' | 'reported' | 'admins';
 
+/** Android versions the apps are told about (Admin → App updates), and the phones behind the latest. */
+export interface AppRelease {
+  latest_version_code: number;
+  latest_version_name: string;
+  min_version_code: number;
+  store_url: string;
+  outdated: { phones: number; people: number; versions: { version_code: number | null; phones: number }[] };
+  reminder_sent_at: string | null;
+  default_message: string;
+}
+
 export const adminService = {
   overview: (days: number) => data<Overview>(api.get(`${V1}/overview`, { params: { days } })),
   users: (q: string, show: AccountFilter, offset = 0) =>
@@ -103,5 +114,9 @@ export const adminService = {
     data<ScanAllowance>(api.post(`${V1}/users/${id}/extra-scans`, { count, reason })),
   setPro: (id: string, action: 'grant' | 'end', reason: string, days?: number) =>
     data<ProStatus & { scans: ScanAllowance }>(api.post(`${V1}/users/${id}/pro`, { action, reason, days })),
+  appRelease: () => data<AppRelease>(api.get(`${V1}/app-release`)),
+  saveAppRelease: (body: { latest_version_code: number; latest_version_name: string; min_version_code: number }) =>
+    data<AppRelease>(api.put(`${V1}/app-release`, body)),
+  remindToUpdate: (message: string | null, reason: string) => data<AppRelease>(api.post(`${V1}/app-release/remind`, { message, reason })),
   actions: (includeViews: boolean) => data<AdminActionView[]>(api.get(`${V1}/actions`, { params: { include_views: includeViews } })),
 };

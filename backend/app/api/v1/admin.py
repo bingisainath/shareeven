@@ -7,7 +7,7 @@
 import uuid
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,6 +27,7 @@ from app.models.receipt import Receipt
 from app.models.safety import REPORT_REASONS, AccountNotice, Report, UserBlock
 from app.models.user import User
 from app.services import admin as admin_service
+from app.services import app_release
 from app.services import billing
 from app.services import media_storage
 from app.services import notices as notice_service
@@ -334,6 +335,73 @@ async def save_billing(body: billing.PlanConfig, admin: User = Depends(get_app_a
                             after={k: after[k] for k in changed})
     await db.commit()
     return {"success": True, "message": "Pro plan saved", "data": after}
+
+
+# ------------------------------------------------------------------ app updates (Android)
+
+class UpdateReminderRequest(ReasonRequest):
+    message: Optional[str] = Field(None, max_length=240)  # None: the standard text
+
+
+async def _release_data(db: AsyncSession) -> dict:
+    release = await app_release.get_release(db)
+    sent = (await db.execute(
+        select(AdminAction.created_at).where(
+            AdminAction.action == "update_reminder",
+            AdminAction.details["version_code"].as_integer() == release.latest_version_code,
+        ).order_by(AdminAction.created_at.desc()).limit(1)
+    )).scalar_one_or_none()
+    return {
+        **app_release.public(release),
+        "outdated": await app_release.outdated_counts(db, release.latest_version_code),
+        "reminder_sent_at": _iso(sent),
+        "default_message": app_release.DEFAULT_MESSAGE,
+    }
+
+
+@router.get("/app-release")
+async def get_app_release(admin: User = Depends(get_app_admin), db: AsyncSession = Depends(get_db)):
+    """The Android versions the apps are told about, and how many phones are behind the latest."""
+    return {"success": True, "data": await _release_data(db)}
+
+
+@router.put("/app-release")
+async def save_app_release(body: app_release.AndroidRelease, admin: User = Depends(get_app_admin), db: AsyncSession = Depends(get_db)):
+    """Set the latest version (after it's live on Google Play) and the minimum the server still accepts."""
+    before = (await app_release.get_release(db)).model_dump()
+    await app_release.save_release(db, body)
+    after = body.model_dump()
+    changed = sorted(k for k in after if after[k] != before.get(k))
+    if changed:
+        await admin_service.log(db, admin, "app_release_changed", None, None, changed=changed,
+                                before={k: before[k] for k in changed}, after={k: after[k] for k in changed})
+    await db.commit()
+    return {"success": True, "message": "Saved", "data": await _release_data(db)}
+
+
+@router.post("/app-release/remind")
+async def remind_to_update(
+    body: UpdateReminderRequest, background: BackgroundTasks,
+    admin: User = Depends(get_app_admin), db: AsyncSession = Depends(get_db),
+):
+    """
+    Notify every Android phone below the latest version (a notification plus a notice), once per
+    version: people who already updated aren't bothered, and nobody gets it twice.
+    """
+    data = await _release_data(db)
+    latest = data["latest_version_code"]
+    if latest <= 0:
+        raise HTTPException(status_code=400, detail="Set the latest version first")
+    if data["reminder_sent_at"]:
+        raise HTTPException(status_code=409, detail="A reminder for this version was already sent")
+    if not data["outdated"]["phones"]:
+        raise HTTPException(status_code=400, detail="Every phone is already up to date")
+    message = (body.message or "").strip() or app_release.DEFAULT_MESSAGE
+    await admin_service.log(db, admin, "update_reminder", None, body.reason.strip(), version_code=latest,
+                            phones=data["outdated"]["phones"], people=data["outdated"]["people"], text=message)
+    await db.commit()
+    background.add_task(app_release.send_reminder, latest, message)
+    return {"success": True, "message": f"Sending to {data['outdated']['phones']} phones", "data": await _release_data(db)}
 
 
 # ------------------------------------------------------------------ action log

@@ -245,13 +245,43 @@ async def test_monthly_limit(client, make_user, make_dm, fake_ai, db, scan_limit
     await scan(client, a, dm)
     url = (await upload(client, a)).json()["data"]["url"]
     r = await client.post(f"/api/v1/conversations/{dm}/receipts", json={"image_urls": [url]}, headers=a.headers)
-    assert r.status_code == 429 and "reset on the 1st" in r.json()["message"]
+    assert r.status_code == 429 and "reset on the 1st" in r.json()["message"] and "Upgrade to Pro" in r.json()["message"]
 
     # A key saved before own keys were removed is ignored: the app's key and limit apply
     db.add(UserAISettings(user_id=uuid.UUID(a.id), anthropic_key_encrypted=secrets.encrypt("sk-ant-users-own-key")))
     await db.commit()
     r = await client.post(f"/api/v1/conversations/{dm}/receipts", json={"image_urls": [url]}, headers=a.headers)
     assert r.status_code == 429
+
+
+async def test_each_photo_uses_a_scan(client, make_user, make_dm, fake_ai, db):
+    from sqlalchemy import update
+    from app.models.user import User
+    a, b = await make_user(), await make_user()
+    dm = await make_dm(a, b)
+    await db.execute(update(User).where(User.id == uuid.UUID(a.id)).values(scan_limit_override=3))
+    await db.commit()
+    urls = [(await upload(client, a)).json()["data"]["url"] for _ in range(4)]
+    base = f"/api/v1/conversations/{dm}/receipts"
+
+    # 4 photos need 4 scans: refused with how many are left, nothing counted
+    r = await client.post(base, json={"image_urls": urls}, headers=a.headers)
+    assert r.status_code == 429 and "need 4" in r.json()["message"] and "3 left" in r.json()["message"]
+
+    r = await client.post(base, json={"image_urls": urls[:2]}, headers=a.headers)
+    assert r.status_code == 200, r.text
+    receipt_id = r.json()["data"]["id"]
+    usage = (await client.get("/api/v1/ai/settings", headers=a.headers)).json()["data"]["usage"]
+    assert usage["scans_this_month"] == 2
+
+    # Reading the same photos again costs nothing more
+    assert (await client.post(f"/api/v1/receipts/{receipt_id}/retry", headers=a.headers)).status_code == 200
+    usage = (await client.get("/api/v1/ai/settings", headers=a.headers)).json()["data"]["usage"]
+    assert usage["scans_this_month"] == 2
+
+    r = await client.post(base, json={"image_urls": urls[2:]}, headers=a.headers)
+    assert r.status_code == 429 and "need 2" in r.json()["message"] and "1 left" in r.json()["message"]
+    assert (await client.post(base, json={"image_urls": urls[2:3]}, headers=a.headers)).status_code == 200
 
 
 async def test_admin_sets_scans_per_person(client, make_user, make_dm, fake_ai, db, scan_limit_one):
@@ -275,7 +305,7 @@ async def test_admin_sets_scans_per_person(client, make_user, make_dm, fake_ai, 
     url = (await upload(client, tester)).json()["data"]["url"]
     assert (await client.post(f"/api/v1/conversations/{dm}/receipts", json={"image_urls": [url]}, headers=tester.headers)).status_code == 429
     usage = (await client.get("/api/v1/ai/settings", headers=tester.headers)).json()["data"]["usage"]
-    assert usage == {"scans_this_month": 3, "monthly_limit": 3}
+    assert usage == {"scans_this_month": 3, "monthly_limit": 3, "pro": False}
 
     # Extra scans add up within the month, on top of the app's limit
     await scan(client, other, dm)
@@ -644,6 +674,25 @@ def test_a_summary_line_counted_twice_is_dropped_only_when_that_makes_it_add_up(
     # A summary line whose removal doesn't fix the sum stays too (the review screen shows it)
     wrong = {**doubled, "total": "15.00"}
     assert len(pipeline.without_summary_lines(ReceiptExtraction.model_validate(wrong)).adjustments) == 4
+
+
+def test_separate_receipts_scanned_together_add_up_to_both_totals():
+    # A Tesco bill and a café bill: each total listed, total left as the last one's
+    both = {**TESCO, "items": [*TESCO["items"], item("Flat white", "3.50")],
+            "receipt_totals": [TESCO["total"], "3.50"], "total": "3.50"}
+    assert not pipeline.adds_up(ReceiptExtraction.model_validate(both))
+    fixed = pipeline.tidy(ReceiptExtraction.model_validate(both))
+    assert pipeline.adds_up(fixed) and fixed.subtotal is None
+    assert any("2 separate receipts" in w for w in fixed.warnings)
+    # A long receipt whose total already matches: a subtotal listed as a second total is ignored
+    long = ReceiptExtraction.model_validate({**TESCO, "receipt_totals": ["5.00", TESCO["total"]]})
+    assert pipeline.with_combined_total(long) == long
+    # A total that isn't a number: left as it was, for the review screen
+    garbled = ReceiptExtraction.model_validate({**both, "receipt_totals": [TESCO["total"], "3.5O?"]})
+    assert pipeline.with_combined_total(garbled).total == "3.50"
+    # One receipt: nothing changes
+    one = ReceiptExtraction.model_validate({**TESCO, "receipt_totals": [TESCO["total"]]})
+    assert pipeline.with_combined_total(one) == one
 
 
 async def test_unsure_names_that_add_up_stay_on_the_cheap_path_for_review(client, six, ocr_ai):
